@@ -7,7 +7,11 @@
 
 Post-training LoRA evaluation and optimisation: generate samples from a trained LoRA and score them against the curated dataset it was trained from.
 
-Part of the [Argus suite](https://github.com/smk762?tab=repositories&q=argus) — the stage that closes the loop after
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-argus--proof-1d5f74)](https://dragonhound.dev/packages/proof/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/proof/)
+[![Live demo](https://img.shields.io/badge/live_demo-proof.dragonhound.dev-8f6210)](https://proof.dragonhound.dev/)
+
+Part of the [Argus suite](https://dragonhound.dev/#suite) — the stage that closes the loop after
 [argus-forge](https://github.com/smk762/argus-forge) emits a training config and you train a LoRA:
 
 ```
