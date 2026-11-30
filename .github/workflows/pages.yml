@@ -68,6 +68,11 @@ jobs:
       - if: steps.head.outputs.current == 'true' && env.HAS_TOKEN != 'true'
         run: echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set; built ${SHA::7} but did not deploy."
 
+      # IndexNow needs its key file on the site before it accepts URLs (argus-ci actions/indexnow).
+      - if: steps.head.outputs.current == 'true' && env.HAS_TOKEN == 'true'
+        uses: smk762/argus-ci/.github/actions/indexnow@v1
+        with: { step: key, dir: web/out }
+
       - if: steps.head.outputs.current == 'true' && env.HAS_TOKEN == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -90,3 +95,8 @@ jobs:
             done
             echo "$code /$path"; [ "$code" = 200 ] || exit 1
           done
+
+      # Tell Bing and the other IndexNow engines about the pages: once a day per set of URLs, and never fails the job.
+      - if: steps.head.outputs.current == 'true' && env.HAS_TOKEN == 'true'
+        uses: smk762/argus-ci/.github/actions/indexnow@v1
+        with: { step: submit, dir: web/out, site: https://proof.dragonhound.dev }
