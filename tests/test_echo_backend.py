@@ -188,6 +188,37 @@ def test_an_unreported_checkpoint_is_not_restored_to_the_stock_weights(
     assert (tmp_path / "run" / MANIFEST_NAME).is_file()
 
 
+@pytest.mark.parametrize("weights", [None, {}])
+def test_an_unreported_checkpoint_loads_the_stock_weights_a_stock_run_asks_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weights: dict | None
+) -> None:
+    # A fine-tune left selected by another run, and a /health that doesn't say so: the stock run must load stock.
+    echo = FakeEcho()
+    echo.selected = "forge/run 7"
+    health = echo.health
+    answers = iter([health() | {"weights": weights}])
+    monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
+    m = _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run").manifest
+    assert [b["checkpoint"] for b in echo.bodies("/admin/load")] == [None]
+    assert m.weights.checkpoint is None
+    assert m.weights.fingerprint == weights_fingerprint([(f["name"], f["sha256"]) for f in echo.checkpoints[None]])
+
+
+def test_clips_spoken_by_another_checkpoint_than_the_runs_fail_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /health claims the stock weights, but echo speaks with a leftover fine-tune: X-Echo-Checkpoint gives it away.
+    echo = FakeEcho()
+    echo.selected = "forge/run 7"
+    health = echo.health
+    answers = iter([health() | {"weights": {"checkpoint": None}}])
+    monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
+    with pytest.raises(EchoError, match="checkpoint forge/run 7, not the run's stock"):
+        _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run")
+    assert echo.bodies("/admin/load") == []
+    assert (tmp_path / "run" / FAILURE_NAME).is_file()
+
+
 def test_a_run_on_the_selected_checkpoint_loads_nothing(tmp_path: Path) -> None:
     echo = FakeEcho()
     _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run")
