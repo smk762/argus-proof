@@ -725,6 +725,10 @@ uniqueness/near-dup brain, and triage by tag (`pip install "argus-proof[fiftyone
 # open the App, then fold the tags you added back into a new report on close
 argus-proof explore eval_report.json --images ./run-1/images --umap \
   --ingest reviewed.json --rater alice
+
+# if that ingest failed, the tags are kept in the dataset it names: re-ingest without rebuilding it
+argus-proof explore eval_report.json --images ./run-1/images --name <dataset> --resume --no-launch \
+  --ingest reviewed.json --rater alice
 ```
 
 ```python

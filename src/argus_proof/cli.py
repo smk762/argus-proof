@@ -603,6 +603,11 @@ def explore(
     overwrite: bool = Option(
         False, "--overwrite", help="Replace an existing FiftyOne dataset of the same --name (its tags are lost)"
     ),
+    resume: bool = Option(
+        False,
+        "--resume",
+        help="Reopen the existing dataset --name with its tags instead of rebuilding it (e.g. to retry --ingest)",
+    ),
 ) -> None:
     """Open a scored run in FiftyOne with metrics attached, for embedding viz + tag triage."""
     from argus_proof import explore as fo_explore
@@ -611,30 +616,76 @@ def explore(
     if not fo_explore.is_available():
         typer.echo("explore needs the fiftyone extra: pip install 'argus-proof[fiftyone]'", err=True)
         raise typer.Exit(2)
+    if resume and (name is None or overwrite):
+        typer.echo("--resume needs --name and can't be combined with --overwrite", err=True)
+        raise typer.Exit(2)
 
     report = _load_report(report_json)
+    dataset = None
     try:
-        if name is not None and not overwrite and fo_explore.dataset_exists(name):
-            # FiftyOne datasets share one database and hold the App's triage tags:
-            # never delete one just because a name was reused.
-            typer.echo(f"a FiftyOne dataset named {name!r} already exists; pass --overwrite to replace it", err=True)
-            raise typer.Exit(2)
-        paths = fo_explore.image_paths_from_dir(images)
-        dataset = fo_explore.to_fiftyone_dataset(report, paths, name=name, overwrite=overwrite)
+        if resume:
+            if not fo_explore.dataset_exists(name):
+                typer.echo(f"no FiftyOne dataset named {name!r} to resume", err=True)
+                raise typer.Exit(2)
+            dataset = fo_explore.load_dataset(name)
+            typer.echo(f"dataset {dataset.name!r}: {len(dataset)} samples (resumed, tags kept)")
+        else:
+            if name is not None and not overwrite and fo_explore.dataset_exists(name):
+                # FiftyOne datasets share one database and hold the App's triage tags:
+                # never delete one just because a name was reused.
+                typer.echo(
+                    f"a FiftyOne dataset named {name!r} already exists; pass --resume to reopen it with its tags,"
+                    " or --overwrite to replace it",
+                    err=True,
+                )
+                raise typer.Exit(2)
+            paths = fo_explore.image_paths_from_dir(images)
+            dataset = fo_explore.to_fiftyone_dataset(report, paths, name=name, overwrite=overwrite)
+            typer.echo(f"dataset {dataset.name!r}: {len(dataset)} samples ({len(paths)} images found)")
 
-        typer.echo(f"dataset {dataset.name!r}: {len(dataset)} samples ({len(paths)} images found)")
         if umap:
             fo_explore.compute_visualization(dataset)
             typer.echo("computed UMAP visualisation (brain_key='proof_viz')")
         if launch:
             fo_explore.launch_app(dataset).wait()  # block until the App is closed
-        if ingest is not None:
-            updated = fo_explore.ingest_from_dataset(dataset, report, rater=rater)
-            ingest.write_text(updated.model_dump_json(indent=2) + "\n", encoding="utf-8")
-            typer.echo(f"ingested tags -> {ingest} (verdict: {'pass' if updated.verdict.passed else 'fail'})")
     except (OSError, ProofError) as exc:
         typer.echo(f"explore failed: {exc}", err=True)
         raise typer.Exit(2) from exc
+
+    if ingest is not None:
+        try:
+            updated = fo_explore.ingest_from_dataset(dataset, report, rater=rater)
+            _write_atomic(ingest, updated.model_dump_json(indent=2) + "\n")
+        except (OSError, ProofError) as exc:
+            # The App's tags exist only in the dataset now. A non-persistent one is
+            # deleted when FiftyOne's database shuts down, and rebuilding it (a re-run
+            # with --overwrite, or without --name) starts from the report's tags, so
+            # keep it and say how to fold the tags back in.
+            dataset.persistent = True
+            typer.echo(
+                f"ingest failed: {exc}\nThe App's tags are kept in FiftyOne dataset {dataset.name!r}. Retry with:\n"
+                f"  argus-proof explore {report_json} --images {images} --name {dataset.name} --resume --no-launch"
+                f" --ingest {ingest}\nDon't pass --overwrite: it replaces the dataset and its tags are lost.",
+                err=True,
+            )
+            raise typer.Exit(2) from exc
+        typer.echo(f"ingested tags -> {ingest} (verdict: {'pass' if updated.verdict.passed else 'fail'})")
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write *text* to *path* through a temp file in the same directory, so a failed write leaves the old file whole."""
+    import os
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 DEFAULT_SCHEMA_PATH = Path("schema/proof-wire.schema.json")
