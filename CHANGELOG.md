@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The demo's opsec gate (`web/scripts/opsec.mjs`) now refuses to run without its deny-list: `make pages` and the
   deploy fail unless `OPSEC_DENYLIST` is set. `OPSEC_NO_DENYLIST=1` skips it for a local build.
+- `explore --ingest` no longer leaves the App's `rating:`/`reject:` tags unrecoverable when the ingest fails (a
+  `ProofError`, or an unwritable path or full disk): the dataset is kept (made persistent) and the error prints the
+  command that re-ingests it. The new `--resume` reopens an existing `--name` dataset with its tags instead of
+  rebuilding it. The ingest report is written to a temp file and renamed, so a failed write no longer truncates the
+  previous one.
 - The `speak-qwen` lease asks for 5800 MiB (was 5200): Qwen3-TTS 0.6B with Base and CustomVoice loaded peaked at 5692 MiB
   speaking 27 s cloned utterances on dragon's RTX 4060 (5178 was a short utterance), and keeps that reserved while loaded.
 - `score --require-scorers identity` (or `likeness`) exits 2 when the run's inputs leave that metric empty: no reference
