@@ -8,7 +8,7 @@ name: Deploy demo
 # Needs two repo secrets: CLOUDFLARE_API_TOKEN (Account > Cloudflare Pages > Edit) and CLOUDFLARE_ACCOUNT_ID.
 # Without them the run skips with a notice.
 #
-# OPSEC_DENYLIST (optional) is the deny-list the build re-checks against.
+# OPSEC_DENYLIST is the deny-list the build re-checks against. It is required: without it the build refuses to run.
 
 on:
   workflow_run:

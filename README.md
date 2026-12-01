@@ -752,7 +752,7 @@ guards them.
 make install   # venv + editable install with the "dev,server,cli" extras
 make test
 make lint
-make pages     # the hosted demo's static export (web/, needs Node 22)
+make pages     # the hosted demo's static export (web/, needs Node 22 and OPSEC_DENYLIST; OPSEC_NO_DENYLIST=1 locally)
 ```
 
 ## CI / Release

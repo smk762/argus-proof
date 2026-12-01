@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The demo's opsec gate (`web/scripts/opsec.mjs`) now refuses to run without its deny-list: `make pages` and the
+  deploy fail unless `OPSEC_DENYLIST` is set. `OPSEC_NO_DENYLIST=1` skips it for a local build.
 - The `speak-qwen` lease asks for 5800 MiB (was 5200): Qwen3-TTS 0.6B with Base and CustomVoice loaded peaked at 5692 MiB
   speaking 27 s cloned utterances on dragon's RTX 4060 (5178 was a short utterance), and keeps that reserved while loaded.
 - `score --require-scorers identity` (or `likeness`) exits 2 when the run's inputs leave that metric empty: no reference
