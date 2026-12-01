@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The demo's opsec gate (`web/scripts/opsec.mjs`) now refuses to run without its deny-list: `make pages` and the
+  deploy fail unless `OPSEC_DENYLIST` is set. `OPSEC_NO_DENYLIST=1` skips it for a local build.
 - `explore --ingest` no longer leaves the App's `rating:`/`reject:` tags unrecoverable when the ingest fails (a
   `ProofError`, or an unwritable path or full disk): the dataset is kept (made persistent) and the error prints the
   command that re-ingests it. The new `--resume` reopens an existing `--name` dataset with its tags instead of
