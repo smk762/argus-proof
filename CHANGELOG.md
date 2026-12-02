@@ -50,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The demo's `check-static` scans every text file of the export (JS chunks, RSC payloads, JSON, CSS), not only the
+  pages and the tape; it catches a cross-origin load in any `srcset` candidate or with any quoting, and allows the
+  site's canonical link in either attribute order. `csp.mjs` runs from a checkout path with a space and honours
+  `NEXT_PUBLIC_BASE_PATH`. The opsec gate flags CGNAT/Tailscale addresses and all of `fe80::/10`. The score chart keeps
+  at most five gridlines on a wide range.
+- `explore`'s retry command after a failed ingest is shell-quoted and keeps `--rater`.
 - A speech run asking for echo's stock weights loads them when `/health` doesn't say which checkpoint is selected,
   instead of speaking with whatever another run left selected, and a clip whose `X-Echo-Checkpoint` names another
   checkpoint than the requested one fails the run.
