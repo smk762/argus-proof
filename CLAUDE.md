@@ -63,6 +63,7 @@ Each row names what enforces it. An **UNENFORCED** row is a known gap: when one 
 
 ## Facts the code doesn't show
 
+- **Why the rules above exist** is in [docs/adr/](docs/adr/README.md), one ADR per decision. Check it before reversing one, and write a new ADR (superseding the old) when a PR changes a decision.
 - `models.py` is the API contract. `argus-proof schema` writes the schema file itself: don't redirect its stdout into the file, because that appends a status line.
 - Backends sit behind `GenBackend` and the `_BACKENDS` registry, so swapping one is a config change (`PROOF_BACKEND`). Optional adapters, scorers, moderation and explore are `is_available()`-guarded.
 - The quality scorers' `[0,1]` `lo`/`hi` bounds are placeholders, not calibrated. The safety cutoff is set for NudeNet 640m: an exposed score of at least 0.2 is unsafe (`safety.UNSAFE_SAFETY_FLOOR` = 0.8, inclusive via `is_unsafe`). It is conservative on purpose (#84).
