@@ -65,7 +65,7 @@ it (InsightFace, DINOv2, CLIP-IQA in its own process) (#83, #107). The first lea
 - Bad: the InsightFace share of `score` is an estimate; it could not be measured because onnxruntime-gpu found no
   CUDA 12 libraries in the local image (#107). The broker's learned p95 is expected to correct it (#107).
 - Bad: Llama Guard moderation was named as unleased GPU work in #83 ("Not done"), and `moderation.py` still takes no
-  lease. No open issue was found for it.
+  lease (#178).
 
 ## When to revisit
 
