@@ -315,7 +315,7 @@ the choice.
 
 ## Suite settings, service URLs and health
 
-Proof is on argus-cortex 0.16's shared configuration (argus-cortex#212, #209).
+Proof is on argus-cortex 0.18's shared configuration (introduced in 0.16) (argus-cortex#212, #209).
 
 **The suite file.** Values every Argus service on a host shares (the GPU broker's URL and token, `HF_TOKEN`, where the
 other services are) can live once in `~/.config/argus/suite.env` (mode 600; `python -m argus_cortex.settings --init`
@@ -377,7 +377,8 @@ plus a `SpeechRunManifest` (`manifest.json`) into the run dir.
 
 - **Where:** `PROOF_ECHO_URL` names the engine, else the suite-wide `ARGUS_XTTS_URL` or `ARGUS_TTS_URL` for the run's
   engine (only that host is called, no redirects followed);
-  `PROOF_ECHO_ADMIN_TOKEN` is echo's admin token, needed when the run's checkpoint isn't the selected one;
+  `PROOF_ECHO_ADMIN_TOKEN` (else the suite-wide `ARGUS_ECHO_ADMIN_TOKEN`, so the suite file can hold the one copy of
+  echo's `ARGUS_ADMIN_TOKEN`) is echo's admin token, needed when the run's checkpoint isn't the selected one;
   `PROOF_ECHO_IMAGE` is the image reference to record (a container can't report its own digest);
   `PROOF_ECHO_TIMEOUT` is the per-utterance timeout (default 300 s). Echo 0.2.0 or later.
 - **Checkpoint:** `POST /admin/load` selects the run's `checkpoint` (`null` is the stock weights, which is how a
