@@ -1,9 +1,8 @@
 name: Deploy demo
 
 # Builds the hosted demo (proof.dragonhound.dev) and deploys web/out to Cloudflare Pages project argus-proof, by the
-# suite standard (argus-ci README, "pages-deploy"): prod-from: dev, so every dev commit that passed CI is production.
-# Switch it to `tag` with a release, and dev becomes staging (https://dev.argus-proof.pages.dev) with production from
-# v* tags.
+# suite standard (argus-ci README, "pages-deploy"): prod-from: tag, so a v* release tag is production and every dev
+# commit that passed CI deploys to staging (https://dev.argus-proof.pages.dev, noindex).
 #
 # Needs two repo secrets: CLOUDFLARE_API_TOKEN (Account > Cloudflare Pages > Edit) and CLOUDFLARE_ACCOUNT_ID.
 # Without them the run skips with a notice.
@@ -39,18 +38,18 @@ jobs:
         uses: smk762/argus-ci/.github/actions/pages-deploy@v1
         with:
           step: check
-          prod-from: dev
+          prod-from: tag
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - if: steps.plan.outputs.go == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       - if: steps.plan.outputs.go == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
