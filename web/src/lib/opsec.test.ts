@@ -25,3 +25,19 @@ describe("denylistFromEnv", () => {
     expect(hits).toEqual([{ kind: "denylisted term", match: "(withheld)", line: 2 }]);
   });
 });
+
+describe("opsecHits address ranges", () => {
+  const kinds = (text: string) => opsecHits(text, []).map((h) => h.kind);
+
+  it("flags a CGNAT / Tailscale address in 100.64.0.0/10, and nothing either side of it", () => {
+    for (const ip of ["100.64.0.1", "100.101.102.103", "100.127.255.254"])
+      expect(kinds(`host ${ip} up`)).toEqual(["shared (CGNAT) IPv4 address"]);
+    for (const ip of ["100.63.0.1", "100.128.0.1"]) expect(kinds(`host ${ip} up`)).toEqual([]);
+  });
+
+  it("flags the whole fe80::/10 link-local range, not only fe80", () => {
+    for (const ip of ["fe80::1:2", "fe81::1:2", "febf::a:b"])
+      expect(kinds(`via ${ip}`)).toEqual(["link-local or unique-local IPv6 address"]);
+    expect(kinds("via fec0::1:2")).toEqual([]);
+  });
+});

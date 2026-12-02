@@ -5,8 +5,11 @@
 
 const PATTERNS = [
   ["private IPv4 address", /\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b/g],
+  // 100.64.0.0/10: carrier-grade NAT, and what Tailscale and other overlay VPNs give a home machine.
+  ["shared (CGNAT) IPv4 address", /\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g],
   ["link-local IPv4 address", /\b169\.254\.\d{1,3}\.\d{1,3}\b/g],
-  ["link-local or unique-local IPv6 address", /\b(?:fe80|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]+\b/gi],
+  // fe80::/10 is fe80 to febf; fc00::/7 is fc and fd.
+  ["link-local or unique-local IPv6 address", /\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]+\b/gi],
   ["home directory path", /(?:\/home\/|\/Users\/|\/root\/|~\/)[\w.-]+/g],
   ["server path", /\/(?:srv|mnt|media|var\/www)\/[\w.-]+/g],
   ["email address", /\b[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi],
