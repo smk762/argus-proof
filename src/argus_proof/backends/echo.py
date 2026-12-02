@@ -37,9 +37,10 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 import structlog
+from argus_cortex import settings
 from argus_cortex.peers import PeerRefused, peer_env, peer_url
 
-from argus_proof import gpu
+from argus_proof import __version__, gpu
 from argus_proof.backends.base import (
     BackendError,
     ProgressSink,
@@ -65,6 +66,8 @@ logger = structlog.get_logger()
 
 ENV_ECHO_URL = "PROOF_ECHO_URL"
 ENV_ECHO_ADMIN_TOKEN = "PROOF_ECHO_ADMIN_TOKEN"
+# The suite-wide copy of echo's ARGUS_ADMIN_TOKEN, so a host keeps one in its suite file (#170).
+ENV_SUITE_ECHO_ADMIN_TOKEN = "ARGUS_ECHO_ADMIN_TOKEN"
 ENV_ECHO_IMAGE = "PROOF_ECHO_IMAGE"
 ENV_ECHO_TIMEOUT = "PROOF_ECHO_TIMEOUT"
 
@@ -268,7 +271,7 @@ class EchoClient:
             raise EchoError(
                 f"set {ENV_ECHO_URL} (or the suite-wide {peer_env(peer)}) to the argus-echo engine to generate speech with"
             )
-        kwargs.setdefault("admin_token", os.environ.get(ENV_ECHO_ADMIN_TOKEN, "").strip() or None)
+        kwargs.setdefault("admin_token", settings.get(ENV_ECHO_ADMIN_TOKEN) or settings.get(ENV_SUITE_ECHO_ADMIN_TOKEN))
         kwargs.setdefault("timeout", _float_env(ENV_ECHO_TIMEOUT, DEFAULT_TIMEOUT))
         try:
             return cls(url, **kwargs)
@@ -295,7 +298,9 @@ class EchoClient:
             headers["X-Argus-Priority"] = self.priority
         if admin:
             if not self.admin_token:
-                raise EchoError(f"{path} needs echo's admin token: set {ENV_ECHO_ADMIN_TOKEN}")
+                raise EchoError(
+                    f"{path} needs echo's admin token: set {ENV_ECHO_ADMIN_TOKEN} (or the suite-wide {ENV_SUITE_ECHO_ADMIN_TOKEN})"
+                )
             headers["Authorization"] = f"Bearer {self.admin_token}"
         for attempt in range(self.retries + 1):
             try:
@@ -518,6 +523,7 @@ class EchoBackend:
 
         return SpeechRunManifest(
             run_id=spec.run_id,
+            proof_release=__version__,
             engine=f"argus-echo-{spec.engine}",
             image=EchoImage(
                 tag=self.image,
@@ -662,6 +668,7 @@ class EchoBackend:
 __all__ = [
     "ECHO_ENGINE_NAMES",
     "ENV_ECHO_ADMIN_TOKEN",
+    "ENV_SUITE_ECHO_ADMIN_TOKEN",
     "ENV_ECHO_IMAGE",
     "ECHO_PEERS",
     "ENV_ECHO_URL",

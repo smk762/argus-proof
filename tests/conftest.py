@@ -13,6 +13,9 @@ PEER_VARIABLES = (
     "ARGUS_XTTS_URL",
     "ARGUS_TTS_URL",
     "ARGUS_COMFYUI_URL",
+    # Not a URL, but read the same way (#170): a developer's echo admin token never reaches a test's fake echo.
+    "PROOF_ECHO_ADMIN_TOKEN",
+    "ARGUS_ECHO_ADMIN_TOKEN",
 )
 
 

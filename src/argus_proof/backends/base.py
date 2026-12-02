@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Protocol, runtime_checkable
 
+from argus_proof import __version__
 from argus_proof.hashing import sha256_cached
 from argus_proof.models import (
     BackendCapabilities,
@@ -222,4 +223,5 @@ def build_local_manifest(
         source_manifest=spec.source_manifest,
         source_manifest_version=spec.source_manifest_version,
         training_run_id=spec.training_run_id,
+        proof_release=__version__,
     )

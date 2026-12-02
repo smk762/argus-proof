@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pnghelpers import make_png
 
+import argus_proof
 from argus_proof.backends import ComfyUIBackend, GenBackend, GenResult, get_backend
 from argus_proof.backends.base import BackendError, BackendTimeout, make_dir_resolver
 from argus_proof.backends.workflow import example_template
@@ -188,6 +189,7 @@ def test_manifest_pins_files_by_sha256_and_reconstructs_run(models: Path, tmp_pa
     manifest = backend.generate(make_spec([7, 8]), out).manifest
 
     assert manifest.proof_version == PROOF_VERSION
+    assert manifest.proof_release == argus_proof.__version__  # the release, beside the wire (#164)
     assert manifest.engine == "comfyui"
     assert manifest.engine_version == "0.3.4"
     assert manifest.base_checkpoint.sha256 == sha256_file(models / "checkpoints" / "base.safetensors")

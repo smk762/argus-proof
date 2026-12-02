@@ -299,21 +299,34 @@ def recording(root: Path) -> dict:
                 f"run {m['run_id']} recorded proof_version {m.get('proof_version')}, "
                 f"{first['run_id']} recorded {first.get('proof_version')}"
             )
+        if m.get("proof_release") != first.get("proof_release"):
+            raise TapeError(
+                f"run {m['run_id']} was run by argus-proof {m.get('proof_release') or 'unrecorded'}, "
+                f"{first['run_id']} by {first.get('proof_release') or 'unrecorded'}"
+            )
     scorers = _scorers(reports[0])
     for r in reports:
         if _scorers(r) != scorers:
             raise TapeError(f"report {r['run_id']} was scored differently from {reports[0]['run_id']}")
-    # A manifest records proof's wire version, not its package version, so the tape names the installed package.
-    # That is only true of the evaluation if the installed proof speaks the wire the runs were recorded on.
-    from argus_proof.models import PROOF_VERSION
+    release = first.get("proof_release")
+    if not release:
+        # A manifest from before wire 1.17 records the wire, not the release, so the tape names the installed
+        # package. That is only true of the evaluation if the installed proof speaks the wire the runs were on.
+        from argus_proof.models import PROOF_VERSION
 
-    if first["proof_version"] != PROOF_VERSION:
-        raise TapeError(
-            f"the runs were recorded on proof wire {first['proof_version']} but the installed argus-proof "
-            f"{package_version()} speaks {PROOF_VERSION}: build the tape with the proof release that ran them"
+        if first["proof_version"] != PROOF_VERSION:
+            raise TapeError(
+                f"the runs were recorded on proof wire {first['proof_version']} but the installed argus-proof "
+                f"{package_version()} speaks {PROOF_VERSION}: build the tape with the proof release that ran them"
+            )
+        release = package_version()
+        print(
+            f"the run manifests record no proof_release (written before wire 1.17): "
+            f"the tape names the installed argus-proof {release}",
+            file=sys.stderr,
         )
     return {
-        "proof_version": package_version(),
+        "proof_version": release,
         "wire_version": first["proof_version"],
         "engine": f"{first['engine']} {first['engine_version']}",
         "base_checkpoint": {

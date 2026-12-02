@@ -90,11 +90,14 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 #      "generated"; its clips and manifest are written, nothing is scored yet).
 # 1.16: additive — EchoImage.runtime: the library versions echo's /health reports
 #      (echo 0.3.0+), so a speech run records the stack that spoke it.
+# 1.17: additive — RunManifest.proof_release and SpeechRunManifest.proof_release: the argus-proof release that
+#      ran the run (proof_version is the wire, not the release), so the demo tape names the release that ran
+#      rather than the one installed when the tape is built (#164). None in manifests written before 1.17.
 # Since 1.7, GateConfig rejects ``weights`` / ``hard_gates`` keys that aren't a
 # MetricScores field. Such a key never matched a score, so its weight or gate
 # silently never applied; a payload that used one now fails validation instead.
 # Treated as a bug fix, not a wire break, so no major bump.
-PROOF_VERSION = "1.16"
+PROOF_VERSION = "1.17"
 
 # Majors of the proof contract this build understands. Refuse anything else up
 # front rather than deserialize it into the wrong shape.
@@ -227,6 +230,9 @@ class RunManifest(_Versioned):
     source_manifest_version: str | None = None
     training_run_id: str | None = None
     created_at: str | None = None
+    # The argus-proof release that ran this (``argus_proof.__version__``); ``proof_version`` is the wire. None in a
+    # manifest written before wire 1.17, or by a remote engine that doesn't stamp it.
+    proof_release: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1218,6 +1224,7 @@ class SpeechRunManifest(_Versioned):
     references_manifest: str | None = None
     training_run_id: str | None = None
     created_at: str | None = None
+    proof_release: str | None = None  # as RunManifest.proof_release
 
 
 # Models that make up the HTTP/CLI wire contract, in schema order. Consumers

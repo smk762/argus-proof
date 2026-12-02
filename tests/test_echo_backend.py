@@ -14,6 +14,7 @@ import pytest
 from fakeecho import URL, FakeEcho, resolve
 from test_gpu import Recording
 
+import argus_proof
 from argus_proof import gpu
 from argus_proof.backends.base import FAILURE_NAME, MANIFEST_NAME, BackendError
 from argus_proof.backends.echo import (
@@ -137,6 +138,7 @@ def test_the_manifest_pins_the_weights_image_references_and_prompts(tmp_path: Pa
     echo = FakeEcho()
     spec = _spec(tmp_path, source_manifest="/exports/train/speech_manifest.jsonl", training_run_id="forge-7")
     m = _backend(echo).generate(spec, tmp_path / "run").manifest
+    assert m.proof_release == argus_proof.__version__  # #164
 
     assert m.weights.checkpoint == "forge/run 7"  # percent-decoded from X-Echo-Checkpoint
     tuned = echo.checkpoints["forge/run 7"]  # the run restored the stock weights afterwards
@@ -438,6 +440,20 @@ def test_from_env_needs_the_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PROOF_ECHO_ADMIN_TOKEN", "t")
     client = EchoClient.from_env()
     assert (client.base, client.admin_token) == (URL, "t")
+
+
+def test_from_env_reads_the_suite_wide_admin_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#170: one copy of echo's admin token in the suite file serves proof; PROOF_ECHO_ADMIN_TOKEN still wins."""
+    suite = tmp_path / "suite.env"
+    suite.write_text("ARGUS_ECHO_ADMIN_TOKEN=from-suite\n")
+    suite.chmod(0o600)  # a file others can read is ignored
+    monkeypatch.setenv("ARGUS_ENV_FILE", str(suite))
+    monkeypatch.setenv("PROOF_ECHO_URL", URL)
+    assert EchoClient.from_env().admin_token == "from-suite"
+    monkeypatch.setenv("ARGUS_ECHO_ADMIN_TOKEN", "from-env")
+    assert EchoClient.from_env().admin_token == "from-env"
+    monkeypatch.setenv("PROOF_ECHO_ADMIN_TOKEN", "own")
+    assert EchoClient.from_env().admin_token == "own"
 
 
 def test_from_env_falls_back_to_the_engines_suite_wide_url(monkeypatch: pytest.MonkeyPatch) -> None:
