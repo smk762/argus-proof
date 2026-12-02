@@ -11,6 +11,7 @@ curator export and generates it through the configured backend
 from __future__ import annotations
 
 import logging
+import shlex
 import sys
 from pathlib import Path
 from typing import get_args
@@ -662,10 +663,12 @@ def explore(
             # with --overwrite, or without --name) starts from the report's tags, so
             # keep it and say how to fold the tags back in.
             dataset.persistent = True
+            # Quoted, so the line pastes as-is when a path or the dataset name has a space or a shell character.
+            retry = ["argus-proof", "explore", str(report_json), "--images", str(images), "--name", dataset.name]
+            retry += ["--resume", "--no-launch", "--ingest", str(ingest)] + (["--rater", rater] if rater else [])
             typer.echo(
                 f"ingest failed: {exc}\nThe App's tags are kept in FiftyOne dataset {dataset.name!r}. Retry with:\n"
-                f"  argus-proof explore {report_json} --images {images} --name {dataset.name} --resume --no-launch"
-                f" --ingest {ingest}\nDon't pass --overwrite: it replaces the dataset and its tags are lost.",
+                f"  {shlex.join(retry)}\nDon't pass --overwrite: it replaces the dataset and its tags are lost.",
                 err=True,
             )
             raise typer.Exit(2) from exc
