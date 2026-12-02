@@ -34,6 +34,17 @@ describe("score chart geometry", () => {
     }
   });
 
+  it("keeps at most five gridlines on a wide range, at any scale", () => {
+    for (const r of [[0, 20], [0, 2.5], [-3, 1450], [0, 5000], yRange([120, 4800])] as [number, number][]) {
+      const t = ticks(r);
+      expect(t.length).toBeGreaterThan(1);
+      expect(t.length).toBeLessThanOrEqual(5);
+      for (const v of t) expect(v >= r[0] - 1e-9 && v <= r[1] + 1e-9).toBe(true);
+    }
+    expect(ticks([0, 20])).toEqual([0, 5, 10, 15, 20]);
+    expect(ticks([0, 1])).toEqual([0, 0.25, 0.5, 0.75, 1]); // unchanged for a score in [0, 1]
+  });
+
   it("maps the first and last step inside the plot, higher values higher up", () => {
     const { x, y } = scales([320, 640, 960, 1280, 1600], [0, 1]);
     expect(x(0)).toBeGreaterThan(PANEL.left);
