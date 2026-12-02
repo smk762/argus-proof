@@ -28,11 +28,17 @@ export function yRange(values: number[]): [number, number] {
   return [Math.max(0, padded[0]), Math.min(1, padded[1])];
 }
 
-/** Gridline values: every 0.05, 0.1 or 0.2, whichever gives at most five lines. */
+/**
+ * Gridline values at a "nice" step (1, 2, 2.5 or 5 times a power of ten), the smallest that gives at most five lines,
+ * at any scale: 0.05, 0.1, 0.2 or 0.25 across [0, 1], and 5, 10 or 250 for a metric in the tens or thousands.
+ */
 export function ticks([lo, hi]: [number, number]): number[] {
-  const step = [0.05, 0.1, 0.2, 0.25].find((s) => (hi - lo) / s <= 4) ?? 0.5;
+  const span = hi - lo;
+  if (!(span > 0) || !Number.isFinite(span)) return Number.isFinite(lo) ? [lo] : [];
+  const unit = 10 ** Math.floor(Math.log10(span / 4));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * unit).find((s) => span / s <= 4 + 1e-9)!;
   const out: number[] = [];
-  for (let t = Math.ceil(lo / step - 1e-9) * step; t <= hi + 1e-9; t += step) out.push(Math.round(t * 100) / 100);
+  for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + 1e-9 * step; k++) out.push(Number((k * step).toPrecision(12)));
   return out;
 }
 

@@ -14,7 +14,8 @@
 //   node scripts/csp.mjs [outDir]   (run by `npm run build`)
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const INLINE_SCRIPT = /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
 
@@ -105,10 +106,13 @@ function htmlFiles(dir) {
     .map((e) => join(e.parentPath, e.name));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Compared as URLs: a raw path with a space or non-ASCII character never equals the percent-encoded module URL, and
+// a mismatch here would ship every page without its CSP.
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const out = process.argv[2] ?? "out";
+  const base = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/+$/, "");
   const files = htmlFiles(out);
-  for (const file of files) writeFileSync(file, withCsp(readFileSync(file, "utf8"), "", "/dh-theme.js"));
-  writeFileSync(join(out, "_headers"), headers());
+  for (const file of files) writeFileSync(file, withCsp(readFileSync(file, "utf8"), base, `${base}/dh-theme.js`));
+  writeFileSync(join(out, "_headers"), headers(base));
   console.log(`csp: ${files.length} page(s)`);
 }

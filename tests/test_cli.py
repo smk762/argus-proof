@@ -416,6 +416,42 @@ def test_explore_refuses_to_replace_an_existing_dataset(tmp_path: Path, monkeypa
     assert built == []
 
 
+def test_a_failed_ingest_prints_a_retry_command_that_pastes_as_is(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """The retry line is the only way back to the App's tags: a path or name with a space or shell character must
+    survive the paste (audit pack-argus-proof-868f096fcb)."""
+    import shlex
+
+    import argus_proof.explore as fo_explore
+
+    root = tmp_path / "my runs; $HOME"
+    root.mkdir()
+    report = _explore_report(root)
+    ingest = root / "ingested report.json"
+    dataset = _FakeDataset("triage 'two'")
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    monkeypatch.setattr(fo_explore, "dataset_exists", lambda name: False)
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: dataset)
+
+    def broken(ds, rep, rater=None):  # noqa: ANN001, ANN202
+        raise OSError("database gone")
+
+    monkeypatch.setattr(fo_explore, "ingest_from_dataset", broken)
+    args = ["explore", str(report), "--images", str(root), "--name", dataset.name, "--no-launch"]
+    result = runner.invoke(app, [*args, "--ingest", str(ingest), "--rater", "a b"])
+    assert result.exit_code == 2
+    line = next(ln for ln in result.output.splitlines() if ln.strip().startswith("argus-proof explore"))
+    assert shlex.split(line) == [
+        "argus-proof",
+        *args[:-1],
+        "--resume",
+        "--no-launch",
+        "--ingest",
+        str(ingest),
+        "--rater",
+        "a b",
+    ]
+
+
 class _FakeDataset:
     """Stands in for a fiftyone.Dataset: a name, a length and a ``persistent`` flag."""
 
