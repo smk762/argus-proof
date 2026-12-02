@@ -219,6 +219,20 @@ def test_clips_spoken_by_another_checkpoint_than_the_runs_fail_it(
     assert (tmp_path / "run" / FAILURE_NAME).is_file()
 
 
+def test_clips_spoken_by_stock_weights_when_a_fine_tune_was_requested_fail_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """/health claims the requested checkpoint but echo speaks with another: the run fails instead of recording the
+    wrong weights as the requested run (audit pack-argus-proof-aa3e6af18e)."""
+    echo = FakeEcho()  # stock weights selected
+    health = echo.health
+    answers = iter([health() | {"weights": {"checkpoint": "forge/run 7"}}])  # a stale answer
+    monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
+    with pytest.raises(EchoError, match="not the run's forge/run 7"):
+        _backend(echo).generate(_spec(tmp_path), tmp_path / "run")
+    assert not (tmp_path / "run" / MANIFEST_NAME).exists()
+
+
 def test_a_run_on_the_selected_checkpoint_loads_nothing(tmp_path: Path) -> None:
     echo = FakeEcho()
     _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run")

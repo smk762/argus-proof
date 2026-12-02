@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A speech run asking for echo's stock weights loads them when `/health` doesn't say which checkpoint is selected,
+  instead of speaking with whatever another run left selected, and a clip whose `X-Echo-Checkpoint` names another
+  checkpoint than the requested one fails the run.
+- `scripts/demo_tape.py` refuses runs recorded on another proof wire than the installed proof speaks: the tape names
+  the installed release, which can't have run them.
 - The demo's opsec gate (`web/scripts/opsec.mjs`) now refuses to run without its deny-list: `make pages` and the
   deploy fail unless `OPSEC_DENYLIST` is set. `OPSEC_NO_DENYLIST=1` skips it for a local build.
 - `explore --ingest` no longer leaves the App's `rating:`/`reject:` tags unrecoverable when the ingest fails (a
