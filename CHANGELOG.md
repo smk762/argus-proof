@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `RunManifest.proof_release` and `SpeechRunManifest.proof_release`: the argus-proof release that ran the run, beside
+  the wire `proof_version`. `scripts/demo_tape.py` reports it, requires the runs to agree on it, and falls back to the
+  installed release (saying so) only for manifests written before it. Wire `PROOF_VERSION` 1.17 (additive) (#164).
+- Echo's admin token is read from the suite-wide `ARGUS_ECHO_ADMIN_TOKEN` (environment or suite file) when
+  `PROOF_ECHO_ADMIN_TOKEN` is unset, so a host keeps one copy of echo's `ARGUS_ADMIN_TOKEN` (#170).
+- The hosted demo has a `<link rel="canonical">`, so search engines stop treating URL variants as duplicates (#166).
 - The hosted demo carries Open Graph and Twitter card tags (a 1200x630 `og.png`), so a link to it shows a preview card.
 - The hosted demo deploys itself: `.github/workflows/pages.yml` publishes every `dev` commit that passes CI and checks the live site serves that build.
 - **One suite-wide name per service URL** (argus-cortex 0.16 `peers`, argus-cortex#209). Each URL is read from
@@ -26,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- argus-cortex `>=0.18,<0.19` (was `>=0.16,<0.17`) (#170).
 - **A service URL that is set but malformed is an error, not a skipped scorer.** `PROOF_NUDENET_URL=ftp://...` used to
   leave the safety scorer off without a word, and a bad `PROOF_PUPPET_URL` left pose off with a warning. A value that
   is not an absolute `http(s)` URL now raises `PeerRefused`, naming the variable and never the value:

@@ -211,6 +211,31 @@ def test_recording_reads_the_threshold_and_the_package_version(tmp_path: Path, m
         demo_tape.recording(_recording_dir(tmp_path / "mix", [a[0], b[0]], [a[1], b[1]]))
 
 
+def test_recording_names_the_release_that_ran_not_the_installed_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#164: a tape built with another proof installed still reports the release the manifests record, even across
+    a wire change, and falls back to the installed release, saying so, only for manifests that predate the field."""
+    monkeypatch.setattr(demo_tape, "package_version", lambda: "9.9.9")
+    a = _recorded("synth-s00000320-l00-w00-p000", [1, 2, 3])
+    b = _recorded("synth-s00000640-l00-w00-p000", [1, 2, 3])
+    for m in (a[0], b[0]):
+        m["proof_release"] = "0.8.0"
+        m["proof_version"] = "1.0"  # another wire than the installed proof's: the release is recorded, so fine
+    rec = demo_tape.recording(_recording_dir(tmp_path / "ran", [a[0], b[0]], [a[1], b[1]]))
+    assert (rec["proof_version"], rec["wire_version"]) == ("0.8.0", "1.0")
+    assert "no proof_release" not in capsys.readouterr().err
+
+    b[0]["proof_release"] = "0.9.0"
+    with pytest.raises(demo_tape.TapeError, match="by argus-proof 0.9.0, synth-s00000320-l00-w00-p000 by 0.8.0"):
+        demo_tape.recording(_recording_dir(tmp_path / "mix", [a[0], b[0]], [a[1], b[1]]))
+
+    a = _recorded("synth-s00000320-l00-w00-p000", [1, 2, 3])
+    b = _recorded("synth-s00000640-l00-w00-p000", [1, 2, 3])
+    assert demo_tape.recording(_recording_dir(tmp_path / "old", [a[0], b[0]], [a[1], b[1]]))["proof_version"] == "9.9.9"
+    assert "no proof_release" in capsys.readouterr().err
+
+
 def test_webp_applies_exif_orientation(tmp_path: Path) -> None:
     from PIL import Image
 
