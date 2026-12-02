@@ -5,92 +5,151 @@
 //   - no page loads anything from another origin (no <img>, <script> or <link> to anywhere else)
 //   - the tape is in the export, every image it lists is there, and there is no image under tape/ it doesn't list
 //   - the tape carries no never-run metric (preference) and no path from the recording host or container
-//   - no home or server path, private address or email address in the tape or any page
+//   - no home or server path, private address or email address in any text file of the export (pages, JS, RSC, JSON)
 //   - the whole export stays small (Cloudflare Pages caps a file at 25 MiB; this site aims under 40 MB in all)
 //
 //   node scripts/check-static.mjs [outDir]   (run by `npm run build`)
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { denylistFromEnv, opsecHits } from "./opsec.mjs";
 
-const out = process.argv[2] ?? "out";
-const problems = [];
 const list = (dir) =>
   existsSync(dir)
     ? readdirSync(dir, { withFileTypes: true, recursive: true })
         .filter((e) => e.isFile())
         .map((e) => join(e.parentPath, e.name))
     : [];
-const files = list(out);
-let denylist;
-try {
-  denylist = denylistFromEnv();
-} catch (error) {
-  console.error(`check-static: ${error.message}`);
-  process.exit(1);
-}
-const FOREIGN = /<(?:img|script|link|source|iframe)\b[^>]*\b(?:src|href|srcset)="(?:https?:)?\/\/[^"]*"/gi;
+
+const LOADING_TAG = /<(img|script|link|source|iframe)\b([^>]*)>/gi;
+// One attribute, double-quoted, single-quoted or unquoted.
+const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const ABSOLUTE = /^\s*(?:[a-z][a-z\d+.-]*:)?\/\//i;
 // The one absolute URL a page may carry: its own canonical address, which the browser never fetches (#166).
-const OWN_CANONICAL = /^<link\b(?=[^>]*\brel="canonical")[^>]*\bhref="https:\/\/proof\.dragonhound\.dev\/[^"]*"/i;
+const OWN_ORIGIN = "https://proof.dragonhound.dev/";
 const CONTAINER_PATH = /"\/(?:data|models|srv|mnt)\//;
+// Text the export may carry page data or build-host paths in. Everything else (WebP, PNG, ICO, fonts) is binary.
+const TEXT_FILE = /\.(?:html|js|mjs|cjs|txt|json|css|map|xml|svg|webmanifest|md)$/i;
 
-for (const file of files.filter((f) => f.endsWith(".html"))) {
-  const html = readFileSync(file, "utf8");
-  if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
-  for (const [tag] of html.matchAll(FOREIGN))
-    if (!OWN_CANONICAL.test(tag)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
-  for (const hit of opsecHits(html, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+/** @param {string} attrs the text between a tag's name and its `>` @returns {Map<string, string>} */
+function attributes(attrs) {
+  const out = new Map();
+  for (const [, name, dq, sq, bare] of attrs.matchAll(ATTRIBUTE)) out.set(name.toLowerCase(), dq ?? sq ?? bare ?? "");
+  return out;
 }
-if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
 
-const root = join(out, "tape");
-const tapeJson = join(root, "tape.json");
-if (!existsSync(tapeJson)) problems.push(`no tape at ${tapeJson}`);
-else {
-  const text = readFileSync(tapeJson, "utf8");
-  const tape = JSON.parse(text);
-  const listed = new Set(["tape.json"]);
-  const want = (path) => {
-    listed.add(path);
-    if (!existsSync(join(root, path))) problems.push(`tape file missing: ${path}`);
-  };
-  for (const v of tape.variants)
-    for (const run of v.runs)
-      for (const im of run.images) {
-        want(im.tile);
-        want(im.full);
-        if ("preference" in im.metrics) problems.push(`${im.image_id} carries the never-run preference metric`);
-      }
-  for (const r of tape.refs) {
-    want(r.tile);
-    want(r.full);
+/**
+ * Tags in *html* that load from another origin: every URL in `src`, `href` and each `srcset` candidate, whatever
+ * the quoting. A `<link rel="canonical">` to this site's own origin is not a load, in any attribute order.
+ *
+ * @param {string} html @returns {string[]} the offending tags
+ */
+export function foreignLoads(html) {
+  const hits = [];
+  for (const [tag, name, rest] of html.matchAll(LOADING_TAG)) {
+    const attrs = attributes(rest);
+    const urls = [attrs.get("src"), attrs.get("href")];
+    for (const candidate of (attrs.get("srcset") ?? "").split(",")) urls.push(candidate.trim().split(/\s+/)[0]);
+    const rel = (attrs.get("rel") ?? "").toLowerCase().split(/\s+/);
+    const ownCanonical = (url) => name.toLowerCase() === "link" && rel.includes("canonical") && url.startsWith(OWN_ORIGIN);
+    if (urls.some((url) => url && ABSOLUTE.test(url) && !(url === attrs.get("href") && ownCanonical(url))))
+      hits.push(tag);
   }
-  for (const t of tape.train) want(t.tile);
-  for (const p of tape.token_probe) {
-    want(p.ohwx);
-    want(p.plain);
-  }
-  for (const path of list(root)) {
-    const rel = relative(root, path);
-    if (!listed.has(rel)) problems.push(`tape/${rel} is on disk but the tape doesn't list it`);
-    else if (rel !== "tape.json" && !rel.endsWith(".webp")) problems.push(`tape/${rel} is not WebP`);
-  }
-  if (CONTAINER_PATH.test(text)) problems.push(`${tapeJson} carries a container path`);
-  for (const hit of opsecHits(text, denylist)) problems.push(`${tapeJson}:${hit.line}: ${hit.kind} (${hit.match})`);
+  return hits;
 }
 
-const MiB = 1024 * 1024;
-let total = 0;
-for (const file of files) {
-  const size = statSync(file).size;
-  total += size;
-  if (size > 25 * MiB) problems.push(`${file} is ${(size / MiB).toFixed(1)} MiB, over Cloudflare Pages' 25 MiB file cap`);
+/**
+ * Opsec problems in one exported file's text: the deny-list and private paths/addresses/emails, and a path from the
+ * recording container. Run over every text file in the export, not only the pages: JS chunks, RSC payloads and JSON
+ * embed the same page data.
+ *
+ * @param {string} file @param {string} text @param {string[]} denylist @returns {string[]}
+ */
+export function textProblems(file, text, denylist) {
+  const problems = [];
+  if (CONTAINER_PATH.test(text)) problems.push(`${file} carries a container path`);
+  for (const hit of opsecHits(text, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+  return problems;
 }
-if (total > 40 * 1000 * 1000) problems.push(`the export is ${(total / MiB).toFixed(1)} MiB, over the 40 MB budget`);
 
-if (problems.length) {
-  console.error(`check-static: ${problems.length} problem(s)\n  ${problems.join("\n  ")}`);
-  process.exit(1);
+/**
+ * Every check above over the export in *out*.
+ *
+ * @param {string} out @param {string[]} denylist @returns {{problems: string[], files: string[], total: number}}
+ */
+export function checkExport(out, denylist) {
+  const problems = [];
+  const files = list(out);
+  for (const file of files.filter((f) => f.endsWith(".html"))) {
+    const html = readFileSync(file, "utf8");
+    if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
+    for (const tag of foreignLoads(html)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
+  }
+  for (const file of files.filter((f) => TEXT_FILE.test(f)))
+    problems.push(...textProblems(file, readFileSync(file, "utf8"), denylist));
+  if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
+
+  const root = join(out, "tape");
+  const tapeJson = join(root, "tape.json");
+  if (!existsSync(tapeJson)) problems.push(`no tape at ${tapeJson}`);
+  else {
+    const tape = JSON.parse(readFileSync(tapeJson, "utf8"));
+    const listed = new Set(["tape.json"]);
+    const want = (path) => {
+      listed.add(path);
+      if (!existsSync(join(root, path))) problems.push(`tape file missing: ${path}`);
+    };
+    for (const v of tape.variants)
+      for (const run of v.runs)
+        for (const im of run.images) {
+          want(im.tile);
+          want(im.full);
+          if ("preference" in im.metrics) problems.push(`${im.image_id} carries the never-run preference metric`);
+        }
+    for (const r of tape.refs) {
+      want(r.tile);
+      want(r.full);
+    }
+    for (const t of tape.train) want(t.tile);
+    for (const p of tape.token_probe) {
+      want(p.ohwx);
+      want(p.plain);
+    }
+    for (const path of list(root)) {
+      const rel = relative(root, path);
+      if (!listed.has(rel)) problems.push(`tape/${rel} is on disk but the tape doesn't list it`);
+      else if (rel !== "tape.json" && !rel.endsWith(".webp")) problems.push(`tape/${rel} is not WebP`);
+    }
+  }
+
+  const MiB = 1024 * 1024;
+  let total = 0;
+  for (const file of files) {
+    const size = statSync(file).size;
+    total += size;
+    if (size > 25 * MiB) problems.push(`${file} is ${(size / MiB).toFixed(1)} MiB, over Cloudflare Pages' 25 MiB file cap`);
+  }
+  if (total > 40 * 1000 * 1000) problems.push(`the export is ${(total / MiB).toFixed(1)} MiB, over the 40 MB budget`);
+  return { problems, files, total };
 }
-console.log(`check-static: ${files.length} files, ${(total / MiB).toFixed(2)} MiB, pure static, CSP on every page, every tape image listed and present`);
+
+// Compared as URLs, so a checkout path with a space or non-ASCII character still runs the check.
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  let denylist;
+  try {
+    denylist = denylistFromEnv();
+  } catch (error) {
+    console.error(`check-static: ${error.message}`);
+    process.exit(1);
+  }
+  const { problems, files, total } = checkExport(process.argv[2] ?? "out", denylist);
+  if (problems.length) {
+    console.error(`check-static: ${problems.length} problem(s)\n  ${problems.join("\n  ")}`);
+    process.exit(1);
+  }
+  const MiB = 1024 * 1024;
+  console.log(
+    `check-static: ${files.length} files, ${(total / MiB).toFixed(2)} MiB, pure static, CSP on every page, every tape image listed and present`,
+  );
+}
