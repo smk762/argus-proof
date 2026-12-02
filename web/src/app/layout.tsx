@@ -22,8 +22,6 @@ export const metadata: Metadata = {
   // icon.svg and apple-icon.png sit in src/app/ and Next emits their tags; icon-192/512 in public/ are for the
   // manifest. The header mark is public/brand/argus-proof-{light,dark}.svg from brand/packages/proof/, unchanged.
   manifest: "/site.webmanifest",
-  // One URL for search engines: without it, variants such as /?utm_source=... read as duplicates (#166).
-  alternates: { canonical: "/" },
   // The share card: public/og.png (1200x630). Relative URLs resolve against metadataBase. The demo is one page, so the
   // layout's tags are the page's.
   openGraph: {

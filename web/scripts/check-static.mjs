@@ -31,12 +31,15 @@ try {
   process.exit(1);
 }
 const FOREIGN = /<(?:img|script|link|source|iframe)\b[^>]*\b(?:src|href|srcset)="(?:https?:)?\/\/[^"]*"/gi;
+// The one absolute URL a page may carry: its own canonical address, which the browser never fetches (#166).
+const OWN_CANONICAL = /^<link\b(?=[^>]*\brel="canonical")[^>]*\bhref="https:\/\/proof\.dragonhound\.dev\/[^"]*"/i;
 const CONTAINER_PATH = /"\/(?:data|models|srv|mnt)\//;
 
 for (const file of files.filter((f) => f.endsWith(".html"))) {
   const html = readFileSync(file, "utf8");
   if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
-  for (const [tag] of html.matchAll(FOREIGN)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
+  for (const [tag] of html.matchAll(FOREIGN))
+    if (!OWN_CANONICAL.test(tag)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
   for (const hit of opsecHits(html, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
