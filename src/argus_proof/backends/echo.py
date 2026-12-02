@@ -480,7 +480,7 @@ class EchoBackend:
         voices: dict[str, str] = {}  # ref_id -> the voice_clone_id echo answered with
         loaded = False
         try:
-            # An unreported selection may be another run's checkpoint: load the requested one rather than guess.
+            # Unknown is not "already selected": load the run's checkpoint rather than speak with a leftover one.
             if not previous_known or previous != spec.checkpoint:
                 self.client.load(spec.checkpoint)
                 loaded = True
@@ -632,7 +632,7 @@ class EchoBackend:
     def _pin(self, fingerprint: str, headers: Mapping[str, str], requested: str | None) -> SpeechWeights:
         """The weights behind *fingerprint*, from ``/health``'s file list, recomputed so the pin can't be wrong.
 
-        A clip whose ``X-Echo-Checkpoint`` names another checkpoint than *requested* fails the run.
+        The checkpoint echo names in ``X-Echo-Checkpoint`` (empty: the stock weights) must be the *requested* one.
         """
         weights = self.client.health().get("weights") or {}
         files = weights.get("files") or []
@@ -648,7 +648,8 @@ class EchoBackend:
         checkpoint = unquote(headers.get("x-echo-checkpoint", "")) or None
         if "x-echo-checkpoint" in headers and checkpoint != requested:
             raise EchoError(
-                f"echo spoke with checkpoint {checkpoint or 'stock'}, not the requested {requested or 'stock'}"
+                f"echo spoke the first clip with checkpoint {checkpoint or 'stock'}, not the run's "
+                f"{requested or 'stock'}"
             )
         return SpeechWeights(
             checkpoint=checkpoint,

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The hosted demo carries Open Graph and Twitter card tags (a 1200x630 `og.png`), so a link to it shows a preview card.
 - The hosted demo deploys itself: `.github/workflows/pages.yml` publishes every `dev` commit that passes CI and checks the live site serves that build.
 - **One suite-wide name per service URL** (argus-cortex 0.16 `peers`, argus-cortex#209). Each URL is read from
   proof's own variable, then the suite-wide one: `PROOF_NUDENET_URL` then `ARGUS_NUDENET_URL`, `PROOF_PUPPET_URL` then
@@ -41,12 +42,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   startup; a read-only server stays off the broker. The CLI still registers with its first lease.
 
 ### Fixed
+
 - A speech run asking for echo's stock weights loads them when `/health` doesn't say which checkpoint is selected,
   instead of speaking with whatever another run left selected, and a clip whose `X-Echo-Checkpoint` names another
   checkpoint than the requested one fails the run.
 - `scripts/demo_tape.py` refuses runs recorded on another proof wire than the installed proof speaks: the tape names
   the installed release, which can't have run them.
-
+- The demo's opsec gate (`web/scripts/opsec.mjs`) now refuses to run without its deny-list: `make pages` and the
+  deploy fail unless `OPSEC_DENYLIST` is set. `OPSEC_NO_DENYLIST=1` skips it for a local build.
+- `explore --ingest` no longer leaves the App's `rating:`/`reject:` tags unrecoverable when the ingest fails (a
+  `ProofError`, or an unwritable path or full disk): the dataset is kept (made persistent) and the error prints the
+  command that re-ingests it. The new `--resume` reopens an existing `--name` dataset with its tags instead of
+  rebuilding it. The ingest report is written to a temp file and renamed, so a failed write no longer truncates the
+  previous one.
 - The `speak-qwen` lease asks for 5800 MiB (was 5200): Qwen3-TTS 0.6B with Base and CustomVoice loaded peaked at 5692 MiB
   speaking 27 s cloned utterances on dragon's RTX 4060 (5178 was a short utterance), and keeps that reserved while loaded.
 - `score --require-scorers identity` (or `likeness`) exits 2 when the run's inputs leave that metric empty: no reference

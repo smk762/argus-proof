@@ -7,7 +7,11 @@
 
 Post-training LoRA evaluation and optimisation: generate samples from a trained LoRA and score them against the curated dataset it was trained from.
 
-Part of the [Argus suite](https://github.com/smk762?tab=repositories&q=argus) — the stage that closes the loop after
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-argus--proof-1d5f74)](https://dragonhound.dev/packages/proof/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/proof/)
+[![Live demo](https://img.shields.io/badge/live_demo-proof.dragonhound.dev-8f6210)](https://proof.dragonhound.dev/)
+
+Part of the [Argus suite](https://dragonhound.dev/#suite) — the stage that closes the loop after
 [argus-forge](https://github.com/smk762/argus-forge) emits a training config and you train a LoRA:
 
 ```
@@ -721,6 +725,10 @@ uniqueness/near-dup brain, and triage by tag (`pip install "argus-proof[fiftyone
 # open the App, then fold the tags you added back into a new report on close
 argus-proof explore eval_report.json --images ./run-1/images --umap \
   --ingest reviewed.json --rater alice
+
+# if that ingest failed, the tags are kept in the dataset it names: re-ingest without rebuilding it
+argus-proof explore eval_report.json --images ./run-1/images --name <dataset> --resume --no-launch \
+  --ingest reviewed.json --rater alice
 ```
 
 ```python
@@ -748,7 +756,7 @@ guards them.
 make install   # venv + editable install with the "dev,server,cli" extras
 make test
 make lint
-make pages     # the hosted demo's static export (web/, needs Node 22)
+make pages     # the hosted demo's static export (web/, needs Node 22 and OPSEC_DENYLIST; OPSEC_NO_DENYLIST=1 locally)
 ```
 
 ## CI / Release

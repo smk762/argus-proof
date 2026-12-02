@@ -12,12 +12,25 @@ const PATTERNS = [
   ["email address", /\b[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi],
 ];
 
-/** The private denylist, from the environment (a CI secret, never committed): one term per line or comma. */
+/**
+ * The private denylist, from the environment (a CI secret, never committed): one term per line or comma. It fails
+ * closed: with no terms it throws, unless `OPSEC_NO_DENYLIST=1` opts a local build out explicitly.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string[]}
+ */
 export function denylistFromEnv(env = process.env) {
-  return (env.OPSEC_DENYLIST ?? "")
+  const terms = (env.OPSEC_DENYLIST ?? "")
     .split(/[\n,]/)
     .map((term) => term.trim())
     .filter(Boolean);
+  if (terms.length === 0 && env.OPSEC_NO_DENYLIST !== "1") {
+    throw new Error(
+      "the opsec gate refuses to run without its deny-list: set OPSEC_DENYLIST (for a local build only, " +
+        "OPSEC_NO_DENYLIST=1 skips it)",
+    );
+  }
+  return terms;
 }
 
 /**

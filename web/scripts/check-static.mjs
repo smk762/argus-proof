@@ -23,7 +23,13 @@ const list = (dir) =>
         .map((e) => join(e.parentPath, e.name))
     : [];
 const files = list(out);
-const denylist = denylistFromEnv();
+let denylist;
+try {
+  denylist = denylistFromEnv();
+} catch (error) {
+  console.error(`check-static: ${error.message}`);
+  process.exit(1);
+}
 const FOREIGN = /<(?:img|script|link|source|iframe)\b[^>]*\b(?:src|href|srcset)="(?:https?:)?\/\/[^"]*"/gi;
 const CONTAINER_PATH = /"\/(?:data|models|srv|mnt)\//;
 

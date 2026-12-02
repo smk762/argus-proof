@@ -203,6 +203,11 @@ def dataset_exists(name: str) -> bool:
     return bool(_fiftyone().dataset_exists(name))
 
 
+def load_dataset(name: str):  # noqa: ANN201 - returns a fiftyone.Dataset
+    """Open the existing FiftyOne dataset *name* as it is, tags and all (nothing is rebuilt)."""
+    return _fiftyone().load_dataset(name)
+
+
 def to_fiftyone_dataset(
     report: EvalReport,
     image_paths: Mapping[str, str],

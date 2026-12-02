@@ -189,22 +189,37 @@ def test_an_unreported_checkpoint_is_not_restored_to_the_stock_weights(
 
 
 @pytest.mark.parametrize("weights", [None, {}])
-def test_an_unreported_selection_still_loads_the_stock_weights(
+def test_an_unreported_checkpoint_loads_the_stock_weights_a_stock_run_asks_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weights: dict | None
 ) -> None:
-    """With /health silent on the selection, a run asking for the stock weights loads them rather than speak with
-    whatever another run left selected (audit pack-argus-proof-aa3e6af18e)."""
+    # A fine-tune left selected by another run, and a /health that doesn't say so: the stock run must load stock.
     echo = FakeEcho()
-    echo.selected = "forge/run 7"  # left over from another client
+    echo.selected = "forge/run 7"
     health = echo.health
     answers = iter([health() | {"weights": weights}])
     monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
-    manifest = _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run").manifest
+    m = _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run").manifest
     assert [b["checkpoint"] for b in echo.bodies("/admin/load")] == [None]
-    assert manifest.weights.checkpoint is None
+    assert m.weights.checkpoint is None
+    assert m.weights.fingerprint == weights_fingerprint([(f["name"], f["sha256"]) for f in echo.checkpoints[None]])
 
 
-def test_clips_spoken_by_another_checkpoint_than_requested_fail_the_run(
+def test_clips_spoken_by_another_checkpoint_than_the_runs_fail_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /health claims the stock weights, but echo speaks with a leftover fine-tune: X-Echo-Checkpoint gives it away.
+    echo = FakeEcho()
+    echo.selected = "forge/run 7"
+    health = echo.health
+    answers = iter([health() | {"weights": {"checkpoint": None}}])
+    monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
+    with pytest.raises(EchoError, match="checkpoint forge/run 7, not the run's stock"):
+        _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run")
+    assert echo.bodies("/admin/load") == []
+    assert (tmp_path / "run" / FAILURE_NAME).is_file()
+
+
+def test_clips_spoken_by_stock_weights_when_a_fine_tune_was_requested_fail_the_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """/health claims the requested checkpoint but echo speaks with another: the run fails instead of recording the
@@ -213,7 +228,7 @@ def test_clips_spoken_by_another_checkpoint_than_requested_fail_the_run(
     health = echo.health
     answers = iter([health() | {"weights": {"checkpoint": "forge/run 7"}}])  # a stale answer
     monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
-    with pytest.raises(EchoError, match="not the requested forge/run 7"):
+    with pytest.raises(EchoError, match="not the run's forge/run 7"):
         _backend(echo).generate(_spec(tmp_path), tmp_path / "run")
     assert not (tmp_path / "run" / MANIFEST_NAME).exists()
 
