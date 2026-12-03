@@ -11,7 +11,8 @@ A proof run is a grid of seeds, so its generation work is ``batch`` and preempti
 Scoring is the third kind: ``score`` (``in-process``) covers one scoring pass over a run's images with the learned
 scorers (InsightFace, CLIP-IQA, CLIPScore), and is not preemptible (a pass is short and has no seed boundary). It
 leases at ``interactive`` priority unless the caller is part of a batch run (``/run/stream`` sends ``batch``). The
-scorers load their models inside the lease and free them before it ends, so proof keeps nothing resident.
+scorers load their models inside the lease and free them before it ends, so proof keeps nothing resident. Policy
+moderation (Llama Guard 3) runs the same way under ``moderate-image`` or ``moderate-text`` (:data:`MODERATE`).
 
 One generation lease covers a run. Between seeds :class:`SeedLeases` checks ``should_yield()``; when the broker wants the GPU
 back it releases the lease and queues for a new one, **pinned to the node the run started on**: the manifest hashed
@@ -69,25 +70,41 @@ SCORE_PRIORITY: PriorityClass = "interactive"
 SPEAK_XTTS = Footprint("speak-xtts", "xtts", vram_mb=2000, model_mb=1800)
 SPEAK_QWEN = Footprint("speak-qwen", "tts", vram_mb=5800, model_mb=4300)
 SPEAK: dict[str, Footprint] = {"xtts": SPEAK_XTTS, "qwen": SPEAK_QWEN}
+# Policy moderation (#178): one Llama Guard 3 pass over a run's images (the 11B Vision checkpoint) or its prompts and
+# captions (the 8B text checkpoint), in proof's process. Not preemptible, like scoring. Not measured: the checkpoints
+# are gated and too large for the cards proof was measured on, so each figure is its bf16 weights (10.6B parameters,
+# about 20200 MiB; 8.0B, about 15300 MiB) plus about 1.5 GiB for the CUDA context and a 20-token generation, rounded
+# up. The broker's learned p95 corrects them. model_mb 0: the detectors free their model before the lease ends.
+MODERATE_IMAGE = Footprint("moderate-image", IN_PROCESS, vram_mb=22000, model_mb=0, preemptible=False)
+MODERATE_TEXT = Footprint("moderate-text", IN_PROCESS, vram_mb=17000, model_mb=0, preemptible=False)
+MODERATE: dict[str, Footprint] = {"output": MODERATE_IMAGE, "input": MODERATE_TEXT}
 
 
 def default_coordinator() -> GpuCoordinator:
     return coordinator_from_env()
 
 
+def pass_lease(
+    coordinator: GpuCoordinator, footprint: Footprint, *, caller: str, priority: PriorityClass = SCORE_PRIORITY
+) -> contextlib.AbstractContextManager[GpuLease]:
+    """The lease one in-process pass runs under: a scoring pass (:data:`SCORE`) or a moderation pass
+    (:data:`MODERATE`). The pass loads its models inside it and frees them before it ends."""
+    return coordinator.lease(
+        caller=caller,
+        min_vram_mb=footprint.vram_mb,
+        model_mb=footprint.model_mb,
+        kind=footprint.kind,
+        target=footprint.target,
+        priority=priority,
+        preemptible=footprint.preemptible,
+    )
+
+
 def score_lease(
     coordinator: GpuCoordinator, *, caller: str, priority: PriorityClass = SCORE_PRIORITY
 ) -> contextlib.AbstractContextManager[GpuLease]:
     """The lease one scoring pass runs under (:data:`SCORE`, not preemptible)."""
-    return coordinator.lease(
-        caller=caller,
-        min_vram_mb=SCORE.vram_mb,
-        model_mb=SCORE.model_mb,
-        kind=SCORE.kind,
-        target=SCORE.target,
-        priority=priority,
-        preemptible=SCORE.preemptible,
-    )
+    return pass_lease(coordinator, SCORE, caller=caller, priority=priority)
 
 
 def lease_failure(exc: Exception) -> str:

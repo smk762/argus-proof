@@ -19,6 +19,7 @@ from argus_proof.backends import ComfyUIBackend, DiffusersBackend
 from argus_proof.backends.base import BackendError, BackendTimeout, make_dir_resolver
 from argus_proof.backends.workflow import example_template
 from argus_proof.models import ProgressEvent
+from argus_proof.moderation import ModerationError, PolicyModerator
 
 MANIFEST = Path(__file__).resolve().parent.parent / "gpu-tenant.yaml"
 
@@ -78,7 +79,15 @@ def test_the_manifest_validates_and_matches_the_lease_figures() -> None:
     manifest = load_tenant_manifest(MANIFEST)
     assert manifest.tenant == gpu.TENANT
     assert manifest.residents == ()  # the scorers free their models inside the lease: nothing stays loaded
-    footprints = (gpu.GENERATE, gpu.GENERATE_LOCAL, gpu.SCORE, gpu.SPEAK_XTTS, gpu.SPEAK_QWEN)
+    footprints = (
+        gpu.GENERATE,
+        gpu.GENERATE_LOCAL,
+        gpu.SCORE,
+        gpu.MODERATE_IMAGE,
+        gpu.MODERATE_TEXT,
+        gpu.SPEAK_XTTS,
+        gpu.SPEAK_QWEN,
+    )
     assert {k.kind for k in manifest.kinds} == {f.kind for f in footprints}
     for footprint in footprints:
         kind = manifest.kind_for(footprint.kind)
@@ -91,6 +100,9 @@ def test_the_manifest_validates_and_matches_the_lease_figures() -> None:
     score = manifest.kind_for(gpu.SCORE.kind)
     assert (score.target, score.priority, score.preemptible) == ("in-process", gpu.SCORE_PRIORITY, False)
     assert gpu.SCORE_PRIORITY == "interactive" and gpu.SCORE.model_mb == 0
+    for footprint in (gpu.MODERATE_IMAGE, gpu.MODERATE_TEXT):  # an in-process pass like scoring, freed inside it
+        kind = manifest.kind_for(footprint.kind)
+        assert (kind.target, kind.priority, kind.preemptible, kind.model_mb) == ("in-process", "interactive", False, 0)
 
 
 def test_no_coordinator_configured_means_no_gating(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -453,3 +465,109 @@ def test_release_models_unloads_each_scorer() -> None:
     clip.model._metric = object()
     release_models([IdentityScorer(embedder=embedder), clip, object()])  # object(): a scorer with no unload()
     assert embedder._app is None and clip.model._metric is None
+
+
+# --- policy moderation (#178) ----------------------------------------------------------------------------------
+
+
+class GpuGuard:
+    """A detector standing in for Llama Guard: it 'loads' a model on first call and records when it is freed."""
+
+    name = "guard-fake"
+    version = "1"
+
+    def __init__(self, coordinator: Recording, *, uses_gpu: bool = True, fail: bool = False) -> None:
+        self.coordinator = coordinator
+        self.uses_gpu = uses_gpu
+        self.fail = fail
+        self.model: object | None = None
+        self.called_under_lease: list[bool] = []
+        self.unloaded_under_lease: list[bool] = []
+
+    def is_available(self) -> bool:
+        return True
+
+    def _call(self) -> dict:
+        self.model = self.model or object()
+        self.called_under_lease.append(self.coordinator.held)
+        if self.fail:
+            raise ModerationError("CUDA out of memory loading the Guard model")
+        return {"violence": 0.1}
+
+    def moderate_image(self, image_path: Path) -> dict:
+        return self._call()
+
+    def moderate_text(self, text: str) -> dict:
+        return self._call()
+
+    def unload(self) -> None:
+        self.model = None
+        self.unloaded_under_lease.append(self.coordinator.held)
+
+
+@pytest.mark.parametrize(("side", "footprint"), [("output", gpu.MODERATE_IMAGE), ("input", gpu.MODERATE_TEXT)])
+def test_gpu_moderation_holds_one_lease_and_frees_the_model_inside_it(side: str, footprint: gpu.Footprint) -> None:
+    coordinator = Recording()
+    guard = GpuGuard(coordinator)
+    moderator = PolicyModerator([guard], [guard], gpu_coordinator=coordinator, caller="run-1")
+    if side == "output":
+        scores = moderator.moderate_images([Path("a.png"), Path("b.png")])
+    else:
+        scores = moderator.moderate_texts(["a prompt", "a caption"])
+    assert scores == [{"violence": 0.1}, {"violence": 0.1}]
+    [call] = coordinator.calls  # one lease for the whole pass
+    assert (call["kind"], call["target"], call["caller"], call["priority"], call["preemptible"]) == (
+        footprint.kind,
+        "in-process",
+        "run-1",
+        "interactive",
+        False,
+    )
+    assert (call["min_vram_mb"], call["model_mb"]) == (footprint.vram_mb, 0)
+    assert guard.called_under_lease == [True, True]
+    assert guard.unloaded_under_lease == [True]  # freed before the lease went back
+    assert guard.model is None
+    assert coordinator.exits == [None]
+
+
+def test_a_failed_moderation_pass_frees_the_model_and_reports_the_lease_failed() -> None:
+    coordinator = Recording()
+    guard = GpuGuard(coordinator, fail=True)
+    with pytest.raises(ModerationError, match="out of memory"):
+        PolicyModerator([guard], gpu_coordinator=coordinator).moderate_images([Path("a.png")])
+    assert guard.unloaded_under_lease == [True]
+    assert coordinator.exits == [ModerationError]  # the broker sees a failed lease, not ok
+
+
+def test_a_refused_moderation_lease_is_a_moderation_error_and_nothing_loads() -> None:
+    coordinator = Recording(raises=GpuLeaseRefused("the card is busy"))
+    guard = GpuGuard(coordinator)
+    with pytest.raises(ModerationError, match="refused the lease"):
+        PolicyModerator([guard], gpu_coordinator=coordinator).moderate_images([Path("a.png")])
+    assert guard.called_under_lease == []
+
+
+def test_moderation_off_the_gpu_takes_no_lease() -> None:
+    coordinator = Recording()
+    guard = GpuGuard(coordinator, uses_gpu=False)
+    PolicyModerator(text_detectors=[guard], gpu_coordinator=coordinator).moderate_texts(["a prompt"])
+    assert coordinator.calls == []
+    assert guard.unloaded_under_lease == [False]  # still freed: nothing stays loaded
+
+
+def test_llama_guard_needs_a_lease_only_when_it_would_load_onto_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
+    import argus_cortex.backends as backends
+
+    from argus_proof.moderation import LlamaGuardImageDetector
+
+    guard = LlamaGuardImageDetector(device="auto")
+    monkeypatch.setattr(type(guard), "is_available", lambda self: True)
+    monkeypatch.setattr(backends, "resolve_device", lambda device: "cuda")
+    assert guard.uses_gpu is True
+    monkeypatch.setattr(backends, "resolve_device", lambda device: "cpu")
+    assert guard.uses_gpu is False
+    monkeypatch.setattr(type(guard), "is_available", lambda self: False)
+    assert guard.uses_gpu is False
+    guard._model, guard._processor = object(), object()
+    guard.unload()
+    assert (guard._model, guard._processor) == (None, None)

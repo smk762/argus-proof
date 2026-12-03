@@ -299,6 +299,11 @@ scorers' measured peak on an RTX 3090 (1399 MiB with the CUDA context) plus an
 estimated 1500 MiB for InsightFace on CUDA, rounded up; `gpu-tenant.yaml` has the
 breakdown.
 
+Policy moderation (`moderation.PolicyModerator`, Llama Guard 3) leases the same way when its model would load onto
+CUDA: one `moderate-image` (22000 MiB, the 11B Vision checkpoint) or `moderate-text` (17000 MiB, the 8B checkpoint)
+lease per pass, `in-process`, not preemptible, `interactive` by default, with the model freed before it ends. Those
+figures are estimates from the bf16 weights, not measurements. A refused lease is a `ModerationError`.
+
 | Variable | Value |
 |---|---|
 | `ARGUS_GPU_BROKER_URL` | `http://<GPU_HOST>:8120` |
