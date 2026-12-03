@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Policy moderation (Llama Guard 3) holds a GPU lease when its model loads onto CUDA: `moderate-image` (the 11B Vision
+  checkpoint) or `moderate-text` (the 8B one), one per pass, declared in `gpu-tenant.yaml` with estimated figures. The
+  model is freed before the lease ends, and a refused lease is a `ModerationError` (#178).
 - The demo's `check-static` scans every text file of the export (JS chunks, RSC payloads, JSON, CSS), not only the
   pages and the tape; it catches a cross-origin load in any `srcset` candidate or with any quoting, and allows the
   site's canonical link in either attribute order. `csp.mjs` runs from a checkout path with a space and honours

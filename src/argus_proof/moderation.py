@@ -23,6 +23,7 @@ gate (Thorn Safer / PhotoDNA), not an ML metric here.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
 import threading
@@ -32,11 +33,14 @@ from typing import TYPE_CHECKING, Literal, Protocol, get_args, runtime_checkable
 import structlog
 from pydantic import BaseModel, Field
 
+from argus_proof import gpu
 from argus_proof.models import ProofError, ScorerProvenance
-from argus_proof.scoring.scorers._util import clamp01, module_available, percentile
+from argus_proof.scoring.scorers._util import clamp01, module_available, percentile, release_models
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+
+    from argus_cortex.gpu import GpuCoordinator
 
 logger = structlog.get_logger()
 
@@ -107,9 +111,17 @@ class PolicyModerator:
         self,
         image_detectors: Sequence[ImagePolicyDetector] | None = None,
         text_detectors: Sequence[TextPolicyDetector] | None = None,
+        *,
+        gpu_coordinator: GpuCoordinator | None = None,
+        caller: str = "moderation",
+        priority: gpu.PriorityClass = gpu.SCORE_PRIORITY,
     ) -> None:
         self._image_detectors = image_detectors
         self._text_detectors = text_detectors
+        # A pass whose detectors run on the GPU holds one lease (gpu.MODERATE) and frees their models inside it (#178).
+        self.gpu_coordinator = gpu_coordinator
+        self.caller = caller
+        self.priority = priority
         # Detector failures from the last moderate_* call that other detectors
         # covered: the verdict came from a smaller ensemble than provenance names.
         self.failures: list[str] = []
@@ -140,12 +152,46 @@ class PolicyModerator:
     def moderate_images(self, image_paths: Sequence[Path]) -> list[CategoryScores]:
         available = [d for d in self.image_detectors if d.is_available()]
         self.failures = []
-        return [self._combine(available, "moderate_image", item, self.failures) for item in image_paths]
+        return self._leased(
+            "output",
+            available,
+            lambda: [self._combine(available, "moderate_image", i, self.failures) for i in image_paths],
+        )
 
     def moderate_texts(self, texts: Sequence[str]) -> list[CategoryScores]:
         available = [d for d in self.text_detectors if d.is_available()]
         self.failures = []
-        return [self._combine(available, "moderate_text", item, self.failures) for item in texts]
+        return self._leased(
+            "input", available, lambda: [self._combine(available, "moderate_text", t, self.failures) for t in texts]
+        )
+
+    def _leased(
+        self, side: Side, detectors: Sequence, work: Callable[[], list[CategoryScores]]
+    ) -> list[CategoryScores]:
+        """Run *work* under one moderation lease when a detector uses the GPU, freeing its model before the lease
+        ends, as a scoring pass does. A lease that isn't granted is a :class:`ModerationError`; an error from the
+        work itself propagates as raised, and the broker records the lease as failed."""
+        needs_gpu = any(getattr(d, "uses_gpu", True) for d in detectors)
+        lease = (
+            gpu.pass_lease(
+                self.gpu_coordinator or gpu.default_coordinator(),
+                gpu.MODERATE[side],
+                caller=self.caller,
+                priority=self.priority,
+            )
+            if needs_gpu
+            else contextlib.nullcontext()
+        )
+        stack = contextlib.ExitStack()
+        try:
+            stack.enter_context(lease)
+        except gpu.LEASE_ERRORS as exc:
+            raise ModerationError(gpu.lease_failure(exc)) from exc
+        with stack:
+            try:
+                return work()
+            finally:
+                release_models(detectors)  # inside the lease: the GPU goes back clean
 
     @staticmethod
     def _combine(detectors: Sequence, method: str, item, failures_out: list[str] | None = None) -> CategoryScores:  # noqa: ANN001, ANN205
@@ -373,6 +419,22 @@ class _LlamaGuardBase:
 
     def is_available(self) -> bool:
         return module_available("transformers", "torch")
+
+    @property
+    def uses_gpu(self) -> bool:
+        """Whether the model would load onto CUDA, so a pass over this detector needs a GPU lease."""
+        if not self.is_available():
+            return False
+        from argus_cortex.backends import resolve_device
+
+        return resolve_device(self.device) == "cuda"
+
+    def unload(self) -> None:
+        """Drop the model and processor (:func:`~argus_proof.scoring.scorers._util.release_models` then empties the
+        CUDA cache). The next call loads them again."""
+        with self._load_lock:
+            self._model = None
+            self._processor = None
 
     def _generate(self, **inputs) -> tuple[str, float | None]:  # noqa: ANN003  # pragma: no cover
         """Run the Guard model: the decoded verdict and P(unsafe) at the decision
