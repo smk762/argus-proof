@@ -356,3 +356,94 @@ def test_a_partial_detector_failure_is_recorded_on_the_report() -> None:
     report = moderate_images([Path("a.png")], mod)
     assert report.categories["weapons"].max == 0.7
     assert len(report.detector_failures) == 1 and "boom" in report.detector_failures[0]
+
+
+def test_overlapping_calls_keep_their_own_detector_failures() -> None:
+    """One moderator serving two calls at once: the second call's reset must not drop the first call's failures,
+    and its failures must not land in the first call's report (audit pack-argus-proof-3db901a046)."""
+
+    class Boom(FakeImageDetector):
+        name = "boom"
+
+        def moderate_image(self, image_path: Path) -> CategoryScores | None:
+            if Path(image_path).stem == "a":
+                raise RuntimeError("model exploded")
+            return {}
+
+    class Overlapping(FakeImageDetector):
+        """Starts another call on the same moderator while the first is between items."""
+
+        def moderate_image(self, image_path: Path) -> CategoryScores | None:
+            if Path(image_path).stem == "b":
+                mod.moderate_texts(["fine"])
+            return {"weapons": 0.7}
+
+    mod = PolicyModerator(
+        image_detectors=[Boom({}), Overlapping({})],
+        text_detectors=[FakeTextDetector({"fine": {}})],
+    )
+    report = moderate_images([Path("a.png"), Path("b.png")], mod)
+    assert len(report.detector_failures) == 1 and "boom" in report.detector_failures[0]
+    assert mod.failures == report.detector_failures  # the last call to finish sets the attribute
+
+
+def test_an_unload_mid_generation_never_leaves_the_call_without_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """release_models() from another thread can unload() between _load() and the model call: the call must use the
+    model it loaded, not read a None back off the detector (audit pack-argus-proof-41f350a721)."""
+    import contextlib
+    import sys
+    import types
+
+    detector = LlamaGuardTextDetector(device="cpu")
+
+    class Ids:
+        shape = (1, 3)
+
+        def to(self, device: str) -> Ids:
+            return self
+
+    class Tokenizer:
+        pad_token_id = 0
+
+        @classmethod
+        def from_pretrained(cls, model_id: str) -> Tokenizer:
+            return cls()
+
+        def apply_chat_template(self, conversation: list, return_tensors: str) -> Ids:
+            detector.unload()  # another thread's release_models() lands here
+            return Ids()
+
+        def encode(self, text: str, add_special_tokens: bool) -> list[int]:
+            return [1]  # one shared first token: no decision probability, so no torch maths
+
+        def decode(self, ids: object, skip_special_tokens: bool) -> str:
+            return "safe"
+
+    class Sequences:
+        def __getitem__(self, key: tuple) -> list[int]:
+            return [2]  # the generated ids after the prompt
+
+    class Model:
+        device = "cpu"
+
+        @classmethod
+        def from_pretrained(cls, model_id: str, torch_dtype: object) -> Model:
+            return cls()
+
+        def to(self, device: str) -> Model:
+            return self
+
+        def eval(self) -> Model:
+            return self
+
+        def generate(self, **kwargs: object) -> object:
+            return types.SimpleNamespace(sequences=Sequences(), scores=())
+
+    torch = types.ModuleType("torch")
+    torch.bfloat16, torch.float32 = "bf16", "fp32"
+    torch.inference_mode = contextlib.nullcontext
+    transformers = types.ModuleType("transformers")
+    transformers.AutoTokenizer, transformers.AutoModelForCausalLM = Tokenizer, Model
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    assert detector._generate("a prompt") == ("safe", None)

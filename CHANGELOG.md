@@ -53,6 +53,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Policy moderation (Llama Guard 3) holds a GPU lease when its model loads onto CUDA: `moderate-image` (the 11B Vision
   checkpoint) or `moderate-text` (the 8B one), one per pass, declared in `gpu-tenant.yaml` with estimated figures. The
   model is freed before the lease ends, and a refused lease is a `ModerationError` (#178).
+- `explore --ingest`: Ctrl-C on the App wait ingests the tags as closing the App would, and any other error on the
+  wait or during ingest keeps the dataset and prints the `--resume` retry line, so the App's tags aren't lost.
+- Policy moderation keeps each call's detector failures to that call, so overlapping calls on one moderator can't drop
+  or swap them, and an `unload()` from another thread mid-call can't leave a Llama Guard generation without its model.
+- The demo's `check-static` refuses foreign loads from `<video>`, `<audio>`, `<object>`, `<embed>` and `<track>`
+  (`poster` and `data` too), past a quoted `>` in a tag, and through CSS `url()`/`@import` in stylesheets, `<style>`
+  blocks and `style` attributes. The opsec gate flags Windows home directories (`C:\Users\x`, `C:/Users/x`, WSL).
 - The demo's `check-static` scans every text file of the export (JS chunks, RSC payloads, JSON, CSS), not only the
   pages and the tape; it catches a cross-origin load in any `srcset` candidate or with any quoting, and allows the
   site's canonical link in either attribute order. `csp.mjs` runs from a checkout path with a space and honours

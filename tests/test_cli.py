@@ -507,6 +507,60 @@ def test_a_failed_ingest_keeps_the_tags_and_says_how_to_recover_them(tmp_path: P
     assert ingest.read_text(encoding="utf-8") == '{"previous": "ingest"}\n'
 
 
+class _InterruptedSession:
+    """A FiftyOne session whose blocking wait ends the way a user usually stops it, or with *error*."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def wait(self) -> None:
+        raise self.error
+
+
+def _explore_with_ingest(tmp_path: Path, monkeypatch, session, ingest_from=None):  # noqa: ANN001, ANN202
+    import argus_proof.explore as fo_explore
+
+    report = _explore_report(tmp_path)
+    ingest = tmp_path / "ingested.json"
+    dataset = _FakeDataset("explore-auto")  # no --name: a non-persistent dataset FiftyOne deletes on shutdown
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    monkeypatch.setattr(fo_explore, "dataset_exists", lambda name: False)
+    monkeypatch.setattr(fo_explore, "image_paths_from_dir", lambda d: {})
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: dataset)
+    monkeypatch.setattr(fo_explore, "launch_app", lambda ds: session)
+    monkeypatch.setattr(fo_explore, "ingest_from_dataset", ingest_from or (lambda ds, rep, rater=None: rep))
+    result = runner.invoke(app, ["explore", str(report), "--images", str(tmp_path), "--ingest", str(ingest)])
+    return result, dataset, ingest
+
+
+def test_ctrl_c_on_the_app_wait_still_ingests_the_tags(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """Ctrl-C ends a blocking FiftyOne session: it must not skip --ingest and lose the App's tags with a
+    non-persistent dataset (audit pack-argus-proof-0595610226)."""
+    result, _, ingest = _explore_with_ingest(tmp_path, monkeypatch, _InterruptedSession(KeyboardInterrupt()))
+    assert result.exit_code == 0, result.output
+    assert EvalReport.model_validate_json(ingest.read_text(encoding="utf-8")).run_id == "run-1"
+
+
+def test_an_unexpected_error_on_the_app_wait_keeps_the_dataset(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    result, dataset, ingest = _explore_with_ingest(tmp_path, monkeypatch, _InterruptedSession(RuntimeError("ws")))
+    assert result.exit_code != 0
+    assert dataset.persistent is True
+    assert "--resume" in result.output and not ingest.exists()
+
+
+def test_ctrl_c_during_ingest_keeps_the_dataset(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    class _Closed:
+        def wait(self) -> None:
+            return None
+
+    def interrupted(ds, rep, rater=None):  # noqa: ANN001, ANN202
+        raise KeyboardInterrupt
+
+    result, dataset, _ = _explore_with_ingest(tmp_path, monkeypatch, _Closed(), interrupted)
+    assert result.exit_code != 0
+    assert dataset.persistent is True and "--resume" in result.output
+
+
 def test_resume_reingests_an_existing_dataset_without_rebuilding_it(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
     import argus_proof.explore as fo_explore
 

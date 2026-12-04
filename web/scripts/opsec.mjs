@@ -10,7 +10,12 @@ const PATTERNS = [
   ["link-local IPv4 address", /\b169\.254\.\d{1,3}\.\d{1,3}\b/g],
   // fe80::/10 is fe80 to febf; fc00::/7 is fc and fd.
   ["link-local or unique-local IPv6 address", /\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]+\b/gi],
-  ["home directory path", /(?:\/home\/|\/Users\/|\/root\/|~\/)[\w.-]+/g],
+  // Unix, macOS and Windows forms: /home/x, C:\Users\x, C:/Users/x, c:\users\x, \\wsl$\Ubuntu\home\x, ~/x, and the
+  // doubled backslashes of a JSON or JS string. Lowercase "users" only after a drive letter, so a /users/ route isn't one.
+  [
+    "home directory path",
+    /(?:[A-Za-z]:)?[\\/]+(?:home|Users|root)[\\/]+[\w.-]+|[A-Za-z]:[\\/]+users[\\/]+[\w.-]+|~[\\/]+[\w.-]+/g,
+  ],
   ["server path", /\/(?:srv|mnt|media|var\/www)\/[\w.-]+/g],
   ["email address", /\b[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi],
 ];

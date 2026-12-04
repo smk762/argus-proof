@@ -40,6 +40,14 @@ describe("check-static", () => {
     ["a later srcset candidate", '<img src="/a.webp" srcset="/a.webp 1x, https://cdn.example/b.webp 2x">'],
     ["a single-quoted src", "<img src='https://cdn.example/a.webp'>"],
     ["an unquoted src", "<img src=https://cdn.example/a.webp>"],
+    ["a quoted '>' before the src", '<img alt="a>b" src="https://cdn.example/a.webp">'],
+    ["a video poster", '<video poster="https://cdn.example/a.webp"></video>'],
+    ["an audio src", '<audio src="//cdn.example/a.mp3"></audio>'],
+    ["an object's data", '<object data="https://cdn.example/a.svg"></object>'],
+    ["an embed src", '<embed src="https://cdn.example/a.svg">'],
+    ["a track src", '<track src="https://cdn.example/a.vtt">'],
+    ["a style attribute", '<div style="background:url(&quot;https://cdn.example/a.webp&quot;)"></div>'],
+    ["a <style> block", "<style>@import 'https://cdn.example/a.css';</style>"],
   ])("refuses a cross-origin load in %s", (_, tag) => {
     const { ok, output } = check(tag);
     expect(ok).toBe(false);
@@ -50,6 +58,21 @@ describe("check-static", () => {
     expect(check('<link href="https://proof.dragonhound.dev/" rel="canonical"/>')).toMatchObject({ ok: true });
     expect(check('<link rel="canonical" href="https://proof.dragonhound.dev/"/>')).toMatchObject({ ok: true });
     expect(check('<link rel="canonical" href="https://elsewhere.example/"/>')).toMatchObject({ ok: false });
+  });
+
+  it.each([
+    ["a url()", "body{background:url(https://cdn.example/a.webp)}"],
+    ["a quoted url()", 'body{background:url( "//cdn.example/a.webp" )}'],
+    ["an @import", '@import "https://cdn.example/a.css";'],
+  ])("refuses a stylesheet that loads from another origin through %s", (_, css) => {
+    const { ok, output } = check("", { "_next/static/css/app.css": css });
+    expect(ok).toBe(false);
+    expect(output).toContain("app.css loads from another origin");
+  });
+
+  it("passes CSS that loads only from its own origin or inline data", () => {
+    const css = 'a{background:url(/a.webp)}b{background:url("data:image/png;base64,AA==")}@import "/b.css";';
+    expect(check('<div style="background:url(/a.webp)"></div>', { "a.css": css })).toMatchObject({ ok: true });
   });
 
   it.each([

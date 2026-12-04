@@ -647,31 +647,55 @@ def explore(
         if umap:
             fo_explore.compute_visualization(dataset)
             typer.echo("computed UMAP visualisation (brain_key='proof_viz')")
-        if launch:
-            fo_explore.launch_app(dataset).wait()  # block until the App is closed
     except (OSError, ProofError) as exc:
         typer.echo(f"explore failed: {exc}", err=True)
         raise typer.Exit(2) from exc
+
+    def keep_for_retry(why: str) -> None:
+        # The App's tags exist only in the dataset now. A non-persistent one is
+        # deleted when FiftyOne's database shuts down, and rebuilding it (a re-run
+        # with --overwrite, or without --name) starts from the report's tags, so
+        # keep it and say how to fold the tags back in.
+        dataset.persistent = True
+        # Quoted, so the line pastes as-is when a path or the dataset name has a space or a shell character.
+        retry = ["argus-proof", "explore", str(report_json), "--images", str(images), "--name", dataset.name]
+        retry += ["--resume", "--no-launch", "--ingest", str(ingest)] + (["--rater", rater] if rater else [])
+        typer.echo(
+            f"{why}\nThe App's tags are kept in FiftyOne dataset {dataset.name!r}. Retry with:\n"
+            f"  {shlex.join(retry)}\nDon't pass --overwrite: it replaces the dataset and its tags are lost.",
+            err=True,
+        )
+
+    if launch:
+        try:
+            fo_explore.launch_app(dataset).wait()  # block until the App is closed
+        except KeyboardInterrupt:
+            # Ctrl-C is how a blocking FiftyOne session is usually stopped: it ends the
+            # triage, so fold the tags back in as closing the App would.
+            if ingest is None:
+                raise
+            typer.echo("App wait interrupted: ingesting the tags made so far", err=True)
+        except (OSError, ProofError) as exc:
+            if ingest is not None:
+                keep_for_retry(f"explore failed: {exc}")
+            else:
+                typer.echo(f"explore failed: {exc}", err=True)
+            raise typer.Exit(2) from exc
+        except BaseException as exc:
+            if ingest is not None:
+                keep_for_retry(f"explore failed: {exc!r}")
+            raise
 
     if ingest is not None:
         try:
             updated = fo_explore.ingest_from_dataset(dataset, report, rater=rater)
             _write_atomic(ingest, updated.model_dump_json(indent=2) + "\n")
         except (OSError, ProofError) as exc:
-            # The App's tags exist only in the dataset now. A non-persistent one is
-            # deleted when FiftyOne's database shuts down, and rebuilding it (a re-run
-            # with --overwrite, or without --name) starts from the report's tags, so
-            # keep it and say how to fold the tags back in.
-            dataset.persistent = True
-            # Quoted, so the line pastes as-is when a path or the dataset name has a space or a shell character.
-            retry = ["argus-proof", "explore", str(report_json), "--images", str(images), "--name", dataset.name]
-            retry += ["--resume", "--no-launch", "--ingest", str(ingest)] + (["--rater", rater] if rater else [])
-            typer.echo(
-                f"ingest failed: {exc}\nThe App's tags are kept in FiftyOne dataset {dataset.name!r}. Retry with:\n"
-                f"  {shlex.join(retry)}\nDon't pass --overwrite: it replaces the dataset and its tags are lost.",
-                err=True,
-            )
+            keep_for_retry(f"ingest failed: {exc}")
             raise typer.Exit(2) from exc
+        except BaseException as exc:  # a second Ctrl-C, or any other error, must not lose the tags either
+            keep_for_retry(f"ingest failed: {exc!r}")
+            raise
         typer.echo(f"ingested tags -> {ingest} (verdict: {'pass' if updated.verdict.passed else 'fail'})")
 
 
