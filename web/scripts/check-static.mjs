@@ -2,7 +2,8 @@
 // must not.
 //
 //   - every page carries the hash-based CSP <meta>, and _headers is there for the host
-//   - no page loads anything from another origin (no <img>, <script> or <link> to anywhere else)
+//   - no page loads anything from another origin: no <img>, <script>, <link>, <video>, <object>, ... to anywhere else,
+//     and no CSS url() or @import to one, in a stylesheet, a <style> block or a style attribute
 //   - the tape is in the export, every image it lists is there, and there is no image under tape/ it doesn't list
 //   - the tape carries no never-run metric (preference) and no path from the recording host or container
 //   - no home or server path, private address or email address in any text file of the export (pages, JS, RSC, JSON)
@@ -22,7 +23,13 @@ const list = (dir) =>
         .map((e) => join(e.parentPath, e.name))
     : [];
 
-const LOADING_TAG = /<(img|script|link|source|iframe)\b([^>]*)>/gi;
+// Quote-aware: a ">" inside a quoted attribute value doesn't end the tag. A lone quote still reads as text.
+const TAG_BODY = String.raw`((?:[^>"']|"[^"]*"|'[^']*'|["'])*)`;
+const LOADING_TAG = new RegExp(String.raw`<(img|script|link|source|iframe|video|audio|object|embed|track)\b` + TAG_BODY + ">", "gi");
+const ANY_TAG = new RegExp(String.raw`<([a-z][\w-]*)\b` + TAG_BODY + ">", "gi");
+const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi;
+// CSS that fetches: url(...) and @import "..." / @import url(...), whatever the quoting.
+const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
 // One attribute, double-quoted, single-quoted or unquoted.
 const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const ABSOLUTE = /^\s*(?:[a-z][a-z\d+.-]*:)?\/\//i;
@@ -39,17 +46,41 @@ function attributes(attrs) {
   return out;
 }
 
+/** The few entities a serialiser puts in an attribute value that can hide a URL's quotes or slashes. */
+const unescape = (value) =>
+  value.replace(/&quot;|&#x?0*(?:34|22);/gi, '"').replace(/&#x?0*(?:39|27);|&apos;/gi, "'").replace(/&amp;/gi, "&");
+
 /**
- * Tags in *html* that load from another origin: every URL in `src`, `href` and each `srcset` candidate, whatever
- * the quoting. A `<link rel="canonical">` to this site's own origin is not a load, in any attribute order.
+ * The URLs in *css* that point at another origin: every `url(...)` and `@import`.
+ *
+ * @param {string} css @returns {string[]}
+ */
+export function foreignCss(css) {
+  const hits = [];
+  for (const m of css.matchAll(CSS_URL)) {
+    const url = m.slice(1).find((v) => v !== undefined) ?? "";
+    if (ABSOLUTE.test(url)) hits.push(m[0]);
+  }
+  return hits;
+}
+
+/**
+ * Tags in *html* that load from another origin: every URL in `src`, `href`, `poster`, `data` and each `srcset`
+ * candidate, whatever the quoting, and any foreign CSS in a `<style>` block or a `style` attribute. A
+ * `<link rel="canonical">` to this site's own origin is not a load, in any attribute order.
  *
  * @param {string} html @returns {string[]} the offending tags
  */
 export function foreignLoads(html) {
   const hits = [];
+  for (const [tag, , rest] of html.matchAll(ANY_TAG)) {
+    const style = attributes(rest).get("style");
+    if (style && foreignCss(unescape(style)).length) hits.push(tag);
+  }
+  for (const [, css] of html.matchAll(STYLE_BLOCK)) hits.push(...foreignCss(css));
   for (const [tag, name, rest] of html.matchAll(LOADING_TAG)) {
     const attrs = attributes(rest);
-    const urls = [attrs.get("src"), attrs.get("href")];
+    const urls = [attrs.get("src"), attrs.get("href"), attrs.get("poster"), attrs.get("data")];
     for (const candidate of (attrs.get("srcset") ?? "").split(",")) urls.push(candidate.trim().split(/\s+/)[0]);
     const rel = (attrs.get("rel") ?? "").toLowerCase().split(/\s+/);
     const ownCanonical = (url) => name.toLowerCase() === "link" && rel.includes("canonical") && url.startsWith(OWN_ORIGIN);
@@ -86,6 +117,9 @@ export function checkExport(out, denylist) {
     if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
     for (const tag of foreignLoads(html)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
   }
+  for (const file of files.filter((f) => f.endsWith(".css")))
+    for (const url of foreignCss(readFileSync(file, "utf8")))
+      problems.push(`${file} loads from another origin: ${url.slice(0, 120)}`);
   for (const file of files.filter((f) => TEXT_FILE.test(f)))
     problems.push(...textProblems(file, readFileSync(file, "utf8"), denylist));
   if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
