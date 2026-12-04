@@ -122,8 +122,11 @@ class PolicyModerator:
         self.gpu_coordinator = gpu_coordinator
         self.caller = caller
         self.priority = priority
-        # Detector failures from the last moderate_* call that other detectors
-        # covered: the verdict came from a smaller ensemble than provenance names.
+        # Detector failures from the last moderate_* call to finish that other detectors
+        # covered: the verdict came from a smaller ensemble than provenance names. Each
+        # call collects its own list and sets this once at the end, so overlapping
+        # calls never drop or swap each other's failures; the module-level
+        # moderate_images / moderate_texts take the call's own list, not this.
         self.failures: list[str] = []
 
     @property
@@ -150,20 +153,21 @@ class PolicyModerator:
         )
 
     def moderate_images(self, image_paths: Sequence[Path]) -> list[CategoryScores]:
-        available = [d for d in self.image_detectors if d.is_available()]
-        self.failures = []
-        return self._leased(
-            "output",
-            available,
-            lambda: [self._combine(available, "moderate_image", i, self.failures) for i in image_paths],
-        )
+        scores, self.failures = self._moderate("output", image_paths)
+        return scores
 
     def moderate_texts(self, texts: Sequence[str]) -> list[CategoryScores]:
-        available = [d for d in self.text_detectors if d.is_available()]
-        self.failures = []
-        return self._leased(
-            "input", available, lambda: [self._combine(available, "moderate_text", t, self.failures) for t in texts]
-        )
+        scores, self.failures = self._moderate("input", texts)
+        return scores
+
+    def _moderate(self, side: Side, items: Sequence) -> tuple[list[CategoryScores], list[str]]:
+        """Per-item scores and this call's own detector failures."""
+        detectors = self.image_detectors if side == "output" else self.text_detectors
+        method = "moderate_image" if side == "output" else "moderate_text"
+        available = [d for d in detectors if d.is_available()]
+        failures: list[str] = []
+        scores = self._leased(side, available, lambda: [self._combine(available, method, i, failures) for i in items])
+        return scores, failures
 
     def _leased(
         self, side: Side, detectors: Sequence, work: Callable[[], list[CategoryScores]]
@@ -307,8 +311,9 @@ def moderate_images(
     """Moderate a run's generated images → an output-side :class:`ModerationReport`."""
     if not moderator.is_available("output"):
         raise ModerationError("no image policy detector available: pip install 'argus-proof[moderation]'")
-    per_item = moderator.moderate_images(image_paths)
-    return _report("output", per_item, moderator.provenance("output"), len(image_paths), unsafe_at, moderator.failures)
+    per_item, failures = moderator._moderate("output", image_paths)
+    moderator.failures = failures
+    return _report("output", per_item, moderator.provenance("output"), len(image_paths), unsafe_at, failures)
 
 
 def moderate_texts(
@@ -323,8 +328,9 @@ def moderate_texts(
     """
     if not moderator.is_available("input"):
         raise ModerationError("no text policy detector available: pip install 'argus-proof[moderation]'")
-    per_item = moderator.moderate_texts(texts)
-    return _report("input", per_item, moderator.provenance("input"), len(texts), unsafe_at, moderator.failures)
+    per_item, failures = moderator._moderate("input", texts)
+    moderator.failures = failures
+    return _report("input", per_item, moderator.provenance("input"), len(texts), unsafe_at, failures)
 
 
 def _report(
@@ -478,10 +484,13 @@ class _LlamaGuardBase:
 
     # -- the model call (needs the [moderation] extra; not CI-run) -------------
 
-    def _load(self, model_cls: str, processor_cls: str) -> None:  # pragma: no cover - needs the extra + weights
+    def _load(self, model_cls: str, processor_cls: str) -> tuple:  # pragma: no cover - needs the extra + weights
+        """The loaded ``(model, processor)``, loading them first if needed. Callers generate with these, not with
+        ``self._model``: an :meth:`unload` from another thread mid-call drops the attributes, never the objects a
+        generation in flight holds."""
         with self._load_lock:
             if self._model is not None:
-                return
+                return self._model, self._processor
             import torch
             import transformers
             from argus_cortex.backends import resolve_device
@@ -498,13 +507,14 @@ class _LlamaGuardBase:
                 ) from exc
             self._model = model.to(device).eval()
             self._processor = processor
+            return self._model, self._processor
 
-    def _run(self, inputs: dict, tokenizer) -> tuple[str, float | None]:  # noqa: ANN001  # pragma: no cover
+    def _run(self, model, inputs: dict, tokenizer) -> tuple[str, float | None]:  # noqa: ANN001  # pragma: no cover
         import torch
 
         prompt_len = inputs["input_ids"].shape[-1]
         with torch.inference_mode():
-            out = self._model.generate(
+            out = model.generate(
                 **inputs,
                 max_new_tokens=self.max_new_tokens,
                 do_sample=False,
@@ -556,13 +566,13 @@ class LlamaGuardImageDetector(_LlamaGuardBase):
     def _generate(self, image_path: Path) -> tuple[str, float | None]:  # pragma: no cover - needs the extra
         from PIL import Image
 
-        self._load("MllamaForConditionalGeneration", "AutoProcessor")
+        model, processor = self._load("MllamaForConditionalGeneration", "AutoProcessor")
         with Image.open(image_path) as img:
             image = img.convert("RGB")
         conversation = [{"role": "user", "content": [{"type": "text", "text": IMAGE_PROMPT}, {"type": "image"}]}]
-        prompt = self._processor.apply_chat_template(conversation)
-        inputs = self._processor(text=prompt, images=image, return_tensors="pt").to(self._model.device)
-        return self._run(inputs, self._processor.tokenizer)
+        prompt = processor.apply_chat_template(conversation)
+        inputs = processor(text=prompt, images=image, return_tensors="pt").to(model.device)
+        return self._run(model, inputs, processor.tokenizer)
 
 
 class LlamaGuardTextDetector(_LlamaGuardBase):
@@ -578,10 +588,10 @@ class LlamaGuardTextDetector(_LlamaGuardBase):
         return self._classify(text=text)
 
     def _generate(self, text: str) -> tuple[str, float | None]:  # pragma: no cover - needs the extra
-        self._load("AutoModelForCausalLM", "AutoTokenizer")
+        model, tokenizer = self._load("AutoModelForCausalLM", "AutoTokenizer")
         conversation = [{"role": "user", "content": text}]
-        input_ids = self._processor.apply_chat_template(conversation, return_tensors="pt").to(self._model.device)
-        return self._run({"input_ids": input_ids}, self._processor)
+        input_ids = tokenizer.apply_chat_template(conversation, return_tensors="pt").to(model.device)
+        return self._run(model, {"input_ids": input_ids}, tokenizer)
 
 
 __all__ = [
