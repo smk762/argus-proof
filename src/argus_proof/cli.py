@@ -724,6 +724,7 @@ def schema(
     check: bool = Option(False, "--check", help="Exit non-zero if the committed schema is stale (for CI)"),
 ) -> None:
     """Emit the wire-contract JSON Schema consumers codegen against."""
+    # It writes --output itself; never redirect stdout into the schema file, which would append the status line.
     from argus_cortex.wire import sync_schema
 
     from argus_proof.models import render_wire_schema

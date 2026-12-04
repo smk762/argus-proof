@@ -230,7 +230,7 @@ def test_the_error_frame_is_a_stream_frame(tmp_path, monkeypatch) -> None:  # no
     assert RunStreamFrame.model_validate(frames[-1]).root.message == "no backend"
 
 
-# --- a wire change bumps PROOF_VERSION (CLAUDE.md must-never, #81) ------------------------------------------------
+# --- a wire change bumps PROOF_VERSION (INVARIANTS.md, #81) --------------------------------------------------------
 
 # The wire schema's shape, descriptions stripped (prose may change freely), per PROOF_VERSION. When this test fails
 # you changed the wire: bump PROOF_VERSION in models.py (minor for an additive change, major for a breaking one),

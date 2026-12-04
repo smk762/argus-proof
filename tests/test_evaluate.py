@@ -156,7 +156,7 @@ def test_score_run_dir_produces_report(tmp_path: Path) -> None:
     assert all(img.duplicate_group is not None for img in report.images)
 
 
-# -- identity references are held out from training (CLAUDE.md must-never) -----
+# -- identity references are held out from training (CLAUDE.md must-never gaps) --
 
 
 def _photo(path: Path, seed: int, size: tuple[int, int] = (320, 240)) -> Path:
