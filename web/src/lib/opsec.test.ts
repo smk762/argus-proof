@@ -41,3 +41,24 @@ describe("opsecHits address ranges", () => {
     expect(kinds("via fec0::1:2")).toEqual([]);
   });
 });
+
+describe("opsecHits home directories", () => {
+  const kinds = (text: string) => opsecHits(text, []).map((h) => h.kind);
+
+  it.each([
+    ["a Unix home", "/home/alice/proof"],
+    ["a macOS home", "/Users/alice/proof"],
+    ["a Windows home with backslashes", "C:\\Users\\alice\\proof"],
+    ["a Windows home with forward slashes", "C:/Users/alice/proof"],
+    ["a lowercase Windows home", "c:\\users\\alice"],
+    ["a WSL share", "\\\\wsl$\\Ubuntu\\home\\alice"],
+    ["a JSON-escaped Windows home", '{"p":"C:\\\\Users\\\\alice"}'],
+    ["a tilde path", "~/proof"],
+  ])("flags %s", (_, text) => {
+    expect(kinds(`at ${text}`)).toEqual(["home directory path"]);
+  });
+
+  it("leaves a /users/ route alone", () => {
+    expect(kinds("GET /users/42")).toEqual([]);
+  });
+});
