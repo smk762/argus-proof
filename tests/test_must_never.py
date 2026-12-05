@@ -1,4 +1,4 @@
-"""Guards for rules in CLAUDE.md's "Must never happen" table that no other test covers (#81)."""
+"""Guards for rules in INVARIANTS.md (and CLAUDE.md's "Must never happen (gaps)") that no other test covers (#81)."""
 
 from __future__ import annotations
 
@@ -187,12 +187,14 @@ def test_the_image_fetches_no_model_weights() -> None:
 
 
 def test_every_test_claude_md_cites_exists() -> None:
-    # The "Must never happen" table names its checks; a renamed or deleted test must not leave a row pointing at
-    # nothing, which would read as enforced.
+    # INVARIANTS.md and CLAUDE.md's gap rows name their checks; a renamed or deleted test must not leave a row
+    # pointing at nothing, which would read as enforced.
     import re
 
-    cited = set(re.findall(r"`(test_\w+)::(test_\w+)`", (ROOT / "CLAUDE.md").read_text(encoding="utf-8")))
-    assert cited, "CLAUDE.md cites no tests: has the table moved?"
+    for doc in ("INVARIANTS.md", "CLAUDE.md"):
+        assert re.search(r"`test_\w+::test_\w+`", (ROOT / doc).read_text(encoding="utf-8")), f"{doc} cites no tests"
+    text = "\n".join((ROOT / doc).read_text(encoding="utf-8") for doc in ("INVARIANTS.md", "CLAUDE.md"))
+    cited = set(re.findall(r"`(test_\w+)::(test_\w+)`", text))
     missing = [
         f"{module}::{name}"
         for module, name in sorted(cited)
