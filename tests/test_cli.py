@@ -416,6 +416,33 @@ def test_explore_refuses_to_replace_an_existing_dataset(tmp_path: Path, monkeypa
     assert built == []
 
 
+def test_explore_keeps_an_existing_dataset_it_was_not_told_to_replace(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """With a FiftyOne database that already holds the --name dataset, explore must not rebuild it over its triage
+    tags unless --overwrite is given (audit pack-argus-proof-f5ed3ab74a)."""
+    import sys
+    import types
+
+    import argus_proof.explore as fo_explore
+
+    report = tmp_path / "r.json"
+    report.write_text(
+        EvalReport(
+            run_id="run-1",
+            aggregate=AggregateScores(n_images=0, n_passed=0, pass_rate=0.0, means=MetricScores()),
+            verdict=Verdict(passed=False),
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    fake_fiftyone = types.ModuleType("fiftyone")
+    fake_fiftyone.dataset_exists = lambda name: name == "triage"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fiftyone", fake_fiftyone)
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    replaced: list[object] = []
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: replaced.append(kw.get("overwrite")))
+    runner.invoke(app, ["explore", str(report), "--images", str(tmp_path), "--name", "triage", "--no-launch"])
+    assert replaced == []
+
+
 def test_a_failed_ingest_prints_a_retry_command_that_pastes_as_is(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
     """The retry line is the only way back to the App's tags: a path or name with a space or shell character must
     survive the paste (audit pack-argus-proof-868f096fcb)."""

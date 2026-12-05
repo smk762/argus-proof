@@ -56,3 +56,48 @@ def test_an_empty_json_reply_is_an_empty_object_but_garbage_is_still_an_error(mo
     monkeypatch.setattr(transport, "_request", lambda *a, **k: b"<html>")
     with pytest.raises(BackendError, match="non-JSON"):
         transport.post_json("/interrupt", {})
+
+
+def test_a_live_cross_origin_redirect_does_not_carry_the_bearer_token() -> None:
+    """Over real sockets: a 302 to another origin (another port) must not take the Authorization header with it
+    (audit pack-argus-proof-29dd2e439e). The stdlib's default redirect handler copies it across."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen: list[str | None] = []
+
+    class Target(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - stdlib hook name
+            seen.append(self.headers.get("Authorization"))
+            body = b"{}"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    target = ThreadingHTTPServer(("127.0.0.1", 0), Target)
+
+    class Redirector(Target):
+        def do_GET(self) -> None:  # noqa: N802 - stdlib hook name
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_address[1]}/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    origin = ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+    for server in (target, origin):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        transport = UrllibTransport(
+            f"http://127.0.0.1:{origin.server_address[1]}", headers={"Authorization": "Bearer s3cret"}, timeout=5
+        )
+        assert transport.get_json("/start") == {}
+    finally:
+        for server in (target, origin):
+            server.shutdown()
+            server.server_close()
+    assert seen == [None]
