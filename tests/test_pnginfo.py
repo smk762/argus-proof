@@ -36,3 +36,11 @@ def test_a_ztxt_bomb_past_the_cap_is_skipped(monkeypatch) -> None:  # noqa: ANN0
     png = make_png_ztxt("prompt", "x" * 5000)  # deflates tiny, inflates past the (lowered) cap
     assert read_text_chunks(png) == {}
     assert read_text_chunks(make_png_ztxt("prompt", "x" * 1000))["prompt"] == "x" * 1000
+
+
+def test_a_ztxt_bomb_past_the_default_cap_is_skipped() -> None:
+    """A chunk that inflates past the default cap is dropped, not inflated in full (audit pack-argus-proof-2090e1d2d6).
+
+    9 MiB of one byte deflates to a few KB; without the cap the whole thing is inflated and kept."""
+    bomb = "x" * (9 * 1024 * 1024)
+    assert read_text_chunks(make_png_ztxt("prompt", bomb)) == {}

@@ -247,6 +247,20 @@ def test_low_pose_diversity_is_a_pose_collapse() -> None:
     assert check(result, "pose_largest_cluster").passed is True
 
 
+def test_a_pose_ceiling_set_on_its_own_is_enforced_not_ignored() -> None:
+    """max_pose_cluster_share without min_pose_diversity turns the pose gate on (audit pack-argus-proof-e91a3574c7):
+    a configured ceiling must not pass a run whose outputs all fall in one pose cluster."""
+    result = gated(pose(diversity=0.9, largest=0.95), min_pass_rate_ci_lower=0.0, max_pose_cluster_share=0.5)
+    c = check(result, "pose_largest_cluster")
+    assert (result.passed, c.passed, c.code, c.threshold) == (False, False, "pose_collapse", 0.5)
+    assert not any(ch.name == "pose_diversity" for ch in result.checks)  # no floor was configured
+
+
+def test_the_pose_ceiling_defaults_to_three_quarters_when_only_the_floor_is_set() -> None:
+    result = gated(pose(diversity=0.35, largest=0.74), min_pose_diversity=0.3)
+    assert check(result, "pose_largest_cluster").threshold == 0.75 and result.passed
+
+
 def test_a_dominant_pose_cluster_is_a_pose_collapse_even_when_diversity_clears_the_floor() -> None:
     result = gated(pose(diversity=0.35, largest=0.75), min_pose_diversity=0.3)  # at the share: collapsed
     c = check(result, "pose_largest_cluster")
