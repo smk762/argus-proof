@@ -50,6 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `gate --max-pose-cluster-share` (`AcceptanceThresholds.max_pose_cluster_share`) given without
+  `--min-pose-diversity` turns the pose gate on instead of being silently ignored. The field is now optional (`None` =
+  unset; the ceiling is still 0.75 when only the floor is set). Wire `PROOF_VERSION` 1.18 (additive)
+  (audit pack-argus-proof-e91a3574c7).
+- Tests that prove four earlier audit fixes fail without them, through behaviour rather than a missing name: a zTXt
+  bomb past the default inflate cap, a live cross-origin redirect that must drop the bearer token, `explore` against a
+  FiftyOne database that already holds the dataset, and a capped token grid measured by `tracemalloc` (10^6 combos
+  instead of 10^9, so a regression can't exhaust CI's memory).
 - Policy moderation (Llama Guard 3) holds a GPU lease when its model loads onto CUDA: `moderate-image` (the 11B Vision
   checkpoint) or `moderate-text` (the 8B one), one per pass, declared in `gpu-tenant.yaml` with estimated figures. The
   model is freed before the lease ends, and a refused lease is a `ModerationError` (#178).

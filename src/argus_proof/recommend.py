@@ -35,7 +35,7 @@ from argus_proof.acceptance import (
     pose_collapsed,
     pose_unmeasurable,
 )
-from argus_proof.models import AcceptanceThresholds, EvalReport
+from argus_proof.models import DEFAULT_MAX_POSE_CLUSTER_SHARE, AcceptanceThresholds, EvalReport
 from argus_proof.scoring.scorers.safety import is_unsafe
 
 if TYPE_CHECKING:
@@ -102,7 +102,9 @@ class RecommendConfig(BaseModel):
             "max_unsafe_rate": thresholds.max_unsafe_rate,
             "unsafe_safety_floor": thresholds.unsafe_safety_floor,
             "min_pose_diversity": thresholds.min_pose_diversity,
-            "max_pose_cluster_share": thresholds.max_pose_cluster_share,
+            "max_pose_cluster_share": DEFAULT_MAX_POSE_CLUSTER_SHARE
+            if thresholds.max_pose_cluster_share is None
+            else thresholds.max_pose_cluster_share,
         }
         fields.update(overrides)
         return cls(**fields)

@@ -93,11 +93,14 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 # 1.17: additive — RunManifest.proof_release and SpeechRunManifest.proof_release: the argus-proof release that
 #      ran the run (proof_version is the wire, not the release), so the demo tape names the release that ran
 #      rather than the one installed when the tape is built (#164). None in manifests written before 1.17.
+# 1.18: additive — AcceptanceThresholds.max_pose_cluster_share is optional (None = unset). Set on its own it turns
+#      the pose gate on (it used to be ignored without min_pose_diversity); unset with min_pose_diversity set, the
+#      ceiling is DEFAULT_MAX_POSE_CLUSTER_SHARE (0.75), as before.
 # Since 1.7, GateConfig rejects ``weights`` / ``hard_gates`` keys that aren't a
 # MetricScores field. Such a key never matched a score, so its weight or gate
 # silently never applied; a payload that used one now fails validation instead.
 # Treated as a bug fix, not a wire break, so no major bump.
-PROOF_VERSION = "1.17"
+PROOF_VERSION = "1.18"
 
 # Majors of the proof contract this build understands. Refuse anything else up
 # front rather than deserialize it into the wrong shape.
@@ -959,6 +962,10 @@ class ScoreResult(_Versioned):
 # ---------------------------------------------------------------------------
 
 
+# The pose-collapse ceiling when the pose gate is on and no max_pose_cluster_share is given.
+DEFAULT_MAX_POSE_CLUSTER_SHARE = 0.75
+
+
 class AcceptanceThresholds(BaseModel):
     """Declared thresholds a run must clear to be accepted (the CI gate, #12).
 
@@ -984,8 +991,9 @@ class AcceptanceThresholds(BaseModel):
     # The pose-collapse gate (#122), off by default: its thresholds are calibrated on
     # synthetic poses only. When on, a run whose pose block isn't measurable fails it.
     min_pose_diversity: float | None = Field(default=None, ge=0.0, le=1.0)
-    # Applies only with min_pose_diversity set: a largest pose cluster at or above it is a collapse.
-    max_pose_cluster_share: float = Field(default=0.75, gt=0.0, le=1.0)
+    # A largest pose cluster at or above it is a collapse. Setting it turns the pose gate on too (with no diversity
+    # floor); unset, the gate uses DEFAULT_MAX_POSE_CLUSTER_SHARE when min_pose_diversity turns it on.
+    max_pose_cluster_share: float | None = Field(default=None, gt=0.0, le=1.0)
 
 
 class GateCheck(BaseModel):

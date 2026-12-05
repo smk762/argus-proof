@@ -11,11 +11,18 @@
           "type": "number"
         },
         "max_pose_cluster_share": {
-          "default": 0.75,
-          "exclusiveMinimum": 0.0,
-          "maximum": 1.0,
-          "title": "Max Pose Cluster Share",
-          "type": "number"
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Pose Cluster Share"
         },
         "max_unsafe_rate": {
           "anyOf": [
@@ -396,7 +403,7 @@
           "default": null
         },
         "proof_version": {
-          "default": "1.17",
+          "default": "1.18",
           "title": "Proof Version",
           "type": "string"
         },
@@ -1899,7 +1906,7 @@
           "type": "object"
         },
         "proof_version": {
-          "default": "1.17",
+          "default": "1.18",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2154,7 +2161,7 @@
           "title": "Proof Release"
         },
         "proof_version": {
-          "default": "1.17",
+          "default": "1.18",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2526,7 +2533,7 @@
           "type": "integer"
         },
         "proof_version": {
-          "default": "1.17",
+          "default": "1.18",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2924,7 +2931,7 @@
           "title": "Proof Release"
         },
         "proof_version": {
-          "default": "1.17",
+          "default": "1.18",
           "title": "Proof Version",
           "type": "string"
         },

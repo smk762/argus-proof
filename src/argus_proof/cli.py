@@ -478,8 +478,10 @@ def gate(
         help="Turn on the pose-collapse gate: minimum run-level pose diversity (argus-puppet; suggested 0.3, "
         "calibrated on synthetic poses only). A run whose pose block isn't measurable fails it",
     ),
-    max_pose_cluster_share: float = Option(
-        0.75, help="With --min-pose-diversity: a largest pose cluster at or above this share is a collapse"
+    max_pose_cluster_share: float | None = Option(
+        None,
+        help="A largest pose cluster at or above this share is a collapse. Turns the pose gate on by itself too; "
+        "with only --min-pose-diversity the ceiling is 0.75",
     ),
 ) -> None:
     """Gate a scored EvalReport against acceptance thresholds; exit non-zero if rejected (for CI)."""

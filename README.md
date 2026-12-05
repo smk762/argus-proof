@@ -607,9 +607,10 @@ argus-proof gate eval_report.json --min-pose-diversity 0.3 --max-pose-cluster-sh
 
 1. **Measurable first.** No pose block, fewer than 10 usable poses, a usable share of the run under 0.5, or a
    comparable share under 0.8 fails `pose_measurable`: an unmeasured run never passes the gate.
-2. **Collapse.** Diversity under the floor, or a largest pose cluster at or above `--max-pose-cluster-share`, fails
-   with the run-level code `pose_collapse` (`GateCheck.code`; run-level codes stay out of the per-image reject
+2. **Collapse.** Diversity under the floor, or a largest pose cluster at or above `--max-pose-cluster-share` (0.75
+   unless given), fails with the run-level code `pose_collapse` (`GateCheck.code`; run-level codes stay out of the per-image reject
    reasons). The detail names the largest cluster's medoid, the pose the outputs collapsed onto.
+   `--max-pose-cluster-share` given without `--min-pose-diversity` also turns the gate on, with no diversity check.
 3. **Copying is a flag, never a reject.** With at least 20 eligible poses on each side and `close_excess >= 0.1`, a
    passing `[FLAG] pose_copying (pose_copying)` check marks the run for review and counts the close pairs to compare
    at image level. **Never gate on pose copying:** a pose-conditioned generator (a ControlNet, a pose library)
