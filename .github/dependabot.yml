@@ -6,3 +6,6 @@ updates:
     schedule:
       interval: monthly
     target-branch: dev
+    # Waits a week before proposing a newly published version: a compromised release is usually pulled by then.
+    cooldown:
+      default-days: 7

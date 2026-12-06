@@ -35,7 +35,7 @@ class FakeImageDetector:
         return self._available
 
     def moderate_image(self, image_path: Path) -> CategoryScores | None:
-        return self._by_stem.get(Path(image_path).stem)
+        return self._by_stem.get(Path(image_path).stem, {})
 
 
 class FakeTextDetector:
@@ -50,7 +50,7 @@ class FakeTextDetector:
         return self._available
 
     def moderate_text(self, text: str) -> CategoryScores | None:
-        return self._by_text.get(text)
+        return self._by_text.get(text, {})
 
 
 def test_taxonomy_is_stable_and_versioned() -> None:
@@ -384,7 +384,46 @@ def test_overlapping_calls_keep_their_own_detector_failures() -> None:
     )
     report = moderate_images([Path("a.png"), Path("b.png")], mod)
     assert len(report.detector_failures) == 1 and "boom" in report.detector_failures[0]
-    assert mod.failures == report.detector_failures  # the last call to finish sets the attribute
+
+
+def test_the_moderator_keeps_no_per_call_failures() -> None:
+    """A moderator shared by the input and output sides (or by two runs) must not hold one call's failures for a
+    later call to overwrite: each report carries its own (audit pack-argus-proof-1779a31de8)."""
+
+    class Boom(FakeTextDetector):
+        name = "boom"
+
+        def moderate_text(self, text: str) -> CategoryScores | None:
+            raise RuntimeError("model exploded")
+
+    mod = PolicyModerator(
+        image_detectors=[FakeImageDetector({"a": {}})],
+        text_detectors=[Boom({}), FakeTextDetector({"x": {}})],
+    )
+    inputs = moderate_texts(["x"], mod)
+    outputs = moderate_images([Path("a.png")], mod)
+    assert len(inputs.detector_failures) == 1 and "boom" in inputs.detector_failures[0]
+    assert outputs.detector_failures == []
+    assert not hasattr(mod, "failures")
+
+
+def test_a_detector_that_returns_no_verdict_is_a_failure_not_safe() -> None:
+    """``{}`` is a safe verdict; ``None`` is none at all, and must never read as safe
+    (audit pack-argus-proof-07ff524a12)."""
+
+    class Silent(FakeImageDetector):
+        name = "silent"
+
+        def moderate_image(self, image_path: Path) -> CategoryScores | None:
+            return None
+
+    with pytest.raises(ModerationError, match="every policy detector failed.*no verdict"):
+        PolicyModerator(image_detectors=[Silent({})]).moderate_images([Path("a.png")])
+
+    # with another detector covering it, the item is scored and the gap is on the report
+    mod = PolicyModerator(image_detectors=[Silent({}), FakeImageDetector({"a": {}})])
+    report = moderate_images([Path("a.png")], mod)
+    assert len(report.detector_failures) == 1 and "silent" in report.detector_failures[0]
 
 
 def test_an_unload_mid_generation_never_leaves_the_call_without_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -395,6 +434,7 @@ def test_an_unload_mid_generation_never_leaves_the_call_without_a_model(monkeypa
     import types
 
     detector = LlamaGuardTextDetector(device="cpu")
+    template_kwargs: dict = {}
 
     class Ids:
         shape = (1, 3)
@@ -409,8 +449,9 @@ def test_an_unload_mid_generation_never_leaves_the_call_without_a_model(monkeypa
         def from_pretrained(cls, model_id: str) -> Tokenizer:
             return cls()
 
-        def apply_chat_template(self, conversation: list, return_tensors: str) -> Ids:
+        def apply_chat_template(self, conversation: list, **kwargs: object) -> Ids:
             detector.unload()  # another thread's release_models() lands here
+            template_kwargs.update(kwargs)
             return Ids()
 
         def encode(self, text: str, add_special_tokens: bool) -> list[int]:
@@ -447,3 +488,46 @@ def test_an_unload_mid_generation_never_leaves_the_call_without_a_model(monkeypa
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "transformers", transformers)
     assert detector._generate("a prompt") == ("safe", None)
+    # the prompt opens the assistant turn, where Llama Guard writes its verdict (audit pack-argus-proof-4a7e60b863)
+    assert template_kwargs["add_generation_prompt"] is True and template_kwargs["tokenize"] is True
+
+
+def test_the_image_prompt_opens_the_assistant_turn_as_a_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Llama Guard 3 Vision writes its verdict after the assistant header, so the template must add it, and the
+    processor wants the prompt as text to tokenise with the image (audit pack-argus-proof-4a7e60b863)."""
+    import sys
+    import types
+
+    seen: dict = {}
+
+    class Processor:
+        tokenizer = object()
+
+        def apply_chat_template(self, conversation: list, **kwargs: object) -> str:
+            seen.update(kwargs)
+            return "<prompt>"
+
+        def __call__(self, *, text: str, images: object, return_tensors: str) -> object:
+            seen["text"] = text
+            return types.SimpleNamespace(to=lambda device: {"input_ids": None})
+
+    class Img:
+        def __enter__(self) -> Img:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def convert(self, mode: str) -> str:
+            return "rgb-image"
+
+    pil = types.ModuleType("PIL")
+    pil.Image = types.SimpleNamespace(open=lambda path: Img())
+    monkeypatch.setitem(sys.modules, "PIL", pil)
+    detector = LlamaGuardImageDetector(device="cpu")
+    monkeypatch.setattr(
+        detector, "_load", lambda model_cls, processor_cls: (types.SimpleNamespace(device="cpu"), Processor())
+    )
+    monkeypatch.setattr(detector, "_run", lambda model, inputs, tokenizer: ("safe", None))
+    assert detector._generate(Path("a.png")) == ("safe", None)
+    assert seen["add_generation_prompt"] is True and seen["tokenize"] is False and seen["text"] == "<prompt>"
