@@ -94,6 +94,10 @@ Issues = "https://github.com/smk762/argus-proof/issues"
 Changelog = "https://github.com/smk762/argus-proof/blob/dev/CHANGELOG.md"
 
 [tool.uv]
+# Resolve nothing published in the last week: a compromised release is usually yanked by then.
+exclude-newer = "7 days"
+# The suite's own packages ship in lockstep with proof, so they are exempt.
+exclude-newer-package = { argus-cortex = false }
 # image-reward pins timm==0.6.13; pyiqa>=0.1.16 needs timm>=0.8 (#98).
 conflicts = [[{ extra = "score" }, { extra = "preference" }]]
 
