@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - **The Docker image runs as a non-root user** (`proof`, uid/gid 1000) instead of root. Its home is `/home/proof`
   (scorer weight caches under `/home/proof/.cache`). Mounted runs, reports and cache directories must be writable by uid
   1000: on an existing host, `sudo chown -R 1000:1000` the directories behind `ARGUS_PROOF_RUNS_DIR` and
