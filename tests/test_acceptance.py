@@ -144,6 +144,15 @@ def test_more_passes_than_groups_fails_the_ci_check_instead_of_clamping() -> Non
     assert not c.passed and "inconsistent report" in c.detail
 
 
+def test_more_passes_than_groups_fails_the_plain_pass_rate_check_too() -> None:
+    # The pass_rate comes from the same mismatched counts; a gate with only min_pass_rate must not accept it.
+    r = report(n_passed=5, n_groups=4, pass_rate=1.0)
+    result = evaluate_acceptance(r, AcceptanceThresholds(min_pass_rate=0.75))
+    c = check(result, "pass_rate")
+    assert result.passed is False
+    assert not c.passed and "inconsistent report" in c.detail
+
+
 def test_likeness_floor() -> None:
     r = report(n_passed=8, n_groups=10, pass_rate=0.8, likeness=0.6)
     assert check(evaluate_acceptance(r, AcceptanceThresholds(min_likeness_mean=0.5)), "likeness_mean").passed is True

@@ -237,3 +237,19 @@ def test_a_failed_image_write_removes_the_images_already_written(
     assert list((tmp_path / "run").glob("*.png")) == []
     assert not (tmp_path / "run" / "manifest.json").exists()
     assert events[-1].type == "error"
+
+
+def test_any_failure_after_the_writes_removes_the_images_and_the_manifest(tmp_path: Path) -> None:
+    # Not a BackendError: a progress sink that raises once the images are on disk still leaves nothing behind.
+    events: list = []
+
+    def sink(event) -> None:  # noqa: ANN001
+        events.append(event)
+        if event.type == "image":
+            raise RuntimeError("client went away")
+
+    with pytest.raises(RuntimeError, match="client went away"):
+        RemoteBackend("http://svc", transport=FakeTransport()).generate(_spec([1]), tmp_path / "run", sink)
+    assert list((tmp_path / "run").glob("*.png")) == []
+    assert not (tmp_path / "run" / "manifest.json").exists()
+    assert events[-1].type == "error"

@@ -23,10 +23,12 @@ permissions:
 
 jobs:
   deploy:
-    # A pull request's CI run never deploys.
+    # A pull request's CI run never deploys: only a push to this repo's dev, so the head_sha checked out below (with
+    # the deploy secrets in scope) is a commit someone with write access put there, never a fork's code.
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # On the job, so a skipped run never cancels a deploy.

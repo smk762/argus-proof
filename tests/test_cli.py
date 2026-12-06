@@ -438,9 +438,28 @@ def test_explore_keeps_an_existing_dataset_it_was_not_told_to_replace(tmp_path: 
     monkeypatch.setitem(sys.modules, "fiftyone", fake_fiftyone)
     monkeypatch.setattr(fo_explore, "is_available", lambda: True)
     replaced: list[object] = []
-    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: replaced.append(kw.get("overwrite")))
-    runner.invoke(app, ["explore", str(report), "--images", str(tmp_path), "--name", "triage", "--no-launch"])
+
+    class FakeDataset(list):
+        name = "triage"
+
+    def rebuild(*a: object, **kw: object) -> FakeDataset:
+        replaced.append(kw.get("overwrite"))
+        return FakeDataset()
+
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", rebuild)
+    args = ["explore", str(report), "--images", str(tmp_path), "--name", "triage", "--no-launch"]
+
+    # Refused by the guard, not by a crash on the way to it.
+    result = runner.invoke(app, args)
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert result.exit_code == 2
+    assert "already exists" in result.output and "--overwrite" in result.output
     assert replaced == []
+
+    # Positive control: the same setup with --overwrite does rebuild it, so the guard is what stopped it above.
+    result = runner.invoke(app, [*args, "--overwrite"])
+    assert result.exit_code == 0, result.output
+    assert replaced == [True]
 
 
 def test_a_failed_ingest_prints_a_retry_command_that_pastes_as_is(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001

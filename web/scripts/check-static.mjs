@@ -2,7 +2,7 @@
 // must not.
 //
 //   - every page carries the hash-based CSP <meta>, and _headers is there for the host
-//   - no page loads anything from another origin: no src, href (but a link's), srcset, poster, data or background
+//   - no page or SVG file loads anything from another origin: no src, href (but a link's), srcset, poster, data or background
 //     attribute on any tag (SVG's <image>/<use>, <input type=image> and <frame> included) to anywhere else, no
 //     <meta http-equiv=refresh> to one, no <base>, and no CSS url() or @import to one, in a stylesheet, a <style>
 //     block or a style attribute
@@ -59,7 +59,11 @@ function attributes(attrs) {
   return out;
 }
 
-const NAMED = { quot: '"', apos: "'", amp: "&", sol: "/", bsol: "\\", colon: ":", tab: "\t", newline: "\n", lpar: "(", rpar: ")" };
+// The named references that can spell a URL's scheme, slashes, quotes or a whitespace the URL parser drops.
+const NAMED = {
+  amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", sol: "/", bsol: "\\", colon: ":", period: ".",
+  tab: "\t", newline: "\n", nbsp: "\u00a0", lpar: "(", rpar: ")", commat: "@", percnt: "%", num: "#",
+};
 
 /** Character references in an attribute value, decoded as the browser does: every numeric one, and the named ones that
  * can spell a URL's quotes, slashes or scheme. */
@@ -172,10 +176,12 @@ export function textProblems(file, text, denylist) {
 export function checkExport(out, denylist) {
   const problems = [];
   const files = list(out);
-  for (const file of files.filter((f) => f.endsWith(".html"))) {
-    const html = readFileSync(file, "utf8");
-    if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
-    for (const tag of foreignLoads(html)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
+  for (const file of files.filter((f) => /\.(?:html|svg)$/i.test(f))) {
+    const markup = readFileSync(file, "utf8");
+    if (file.endsWith(".html") && !markup.includes('http-equiv="Content-Security-Policy"'))
+      problems.push(`${file} has no CSP <meta>`);
+    // An SVG file fetches through <image>/<use> and its CSS as a page does.
+    for (const tag of foreignLoads(markup)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
   }
   for (const file of files.filter((f) => f.endsWith(".css")))
     for (const url of foreignCss(readFileSync(file, "utf8")))
