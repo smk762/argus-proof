@@ -2,8 +2,9 @@
 // must not.
 //
 //   - every page carries the hash-based CSP <meta>, and _headers is there for the host
-//   - no page loads anything from another origin: no <img>, <script>, <link>, <video>, <object>, ... to anywhere else,
-//     and no CSS url() or @import to one, in a stylesheet, a <style> block or a style attribute
+//   - no page or SVG file loads anything from another origin: no <img>, <script>, <link>, <video>, <object>, SVG
+//     <image>/<use>, <input type=image>, ... to anywhere else, no <base> that points relative loads there, and no CSS
+//     url() or @import to one, in a stylesheet, a <style> block or a style attribute
 //   - the tape is in the export, every image it lists is there, and there is no image under tape/ it doesn't list
 //   - the tape carries no never-run metric (preference) and no path from the recording host or container
 //   - no home or server path, private address or email address in any text file of the export (pages, JS, RSC, JSON)
@@ -25,14 +26,21 @@ const list = (dir) =>
 
 // Quote-aware: a ">" inside a quoted attribute value doesn't end the tag. A lone quote still reads as text.
 const TAG_BODY = String.raw`((?:[^>"']|"[^"]*"|'[^']*'|["'])*)`;
-const LOADING_TAG = new RegExp(String.raw`<(img|script|link|source|iframe|video|audio|object|embed|track)\b` + TAG_BODY + ">", "gi");
+// Every element that fetches a URL attribute, or (<base>) decides where the page's relative URLs resolve.
+const LOADING_TAG = new RegExp(
+  String.raw`<(img|script|link|source|iframe|video|audio|object|embed|track|image|use|feimage|input|base)\b` + TAG_BODY + ">",
+  "gi",
+);
+// The attributes of those elements that hold a URL (srcset, a list of them, is read on its own).
+const URL_ATTRIBUTES = ["src", "href", "xlink:href", "poster", "data"];
 const ANY_TAG = new RegExp(String.raw`<([a-z][\w-]*)\b` + TAG_BODY + ">", "gi");
 const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi;
 // CSS that fetches: url(...) and @import "..." / @import url(...), whatever the quoting.
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
 // One attribute, double-quoted, single-quoted or unquoted.
 const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-const ABSOLUTE = /^\s*(?:[a-z][a-z\d+.-]*:)?\/\//i;
+// A browser reads a backslash as a slash in an http(s) URL, so `\\cdn.example` is protocol-relative too.
+const ABSOLUTE = /^\s*(?:[a-z][a-z\d+.-]*:)?[/\\]{2}/i;
 // The one absolute URL a page may carry: its own canonical address, which the browser never fetches (#166).
 const OWN_ORIGIN = "https://proof.dragonhound.dev/";
 const CONTAINER_PATH = /"\/(?:data|models|srv|mnt)\//;
@@ -42,13 +50,37 @@ const TEXT_FILE = /\.(?:html|js|mjs|cjs|txt|json|css|map|xml|svg|webmanifest|md)
 /** @param {string} attrs the text between a tag's name and its `>` @returns {Map<string, string>} */
 function attributes(attrs) {
   const out = new Map();
-  for (const [, name, dq, sq, bare] of attrs.matchAll(ATTRIBUTE)) out.set(name.toLowerCase(), dq ?? sq ?? bare ?? "");
+  for (const [, name, dq, sq, bare] of attrs.matchAll(ATTRIBUTE)) {
+    const key = name.toLowerCase();
+    // A browser keeps the first of a repeated attribute and drops the rest, so the check reads the same one.
+    if (!out.has(key)) out.set(key, dq ?? sq ?? bare ?? "");
+  }
   return out;
 }
 
-/** The few entities a serialiser puts in an attribute value that can hide a URL's quotes or slashes. */
-const unescape = (value) =>
-  value.replace(/&quot;|&#x?0*(?:34|22);/gi, '"').replace(/&#x?0*(?:39|27);|&apos;/gi, "'").replace(/&amp;/gi, "&");
+// The named entities that can spell a URL's scheme, slashes, quotes or a whitespace the URL parser drops.
+const NAMED_ENTITIES = {
+  amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", sol: "/", bsol: "\\", colon: ":", period: ".",
+  tab: "\t", newline: "\n", nbsp: "\u00a0", lpar: "(", rpar: ")", commat: "@", percnt: "%", num: "#",
+};
+const ENTITY = /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));?/gi;
+
+/**
+ * *value* as the browser sees it: every numeric character reference and the URL-relevant named ones decoded in one
+ * pass (so `&amp;#47;` stays `&#47;`).
+ *
+ * @param {string} value @returns {string}
+ */
+function decode(value) {
+  return value.replace(ENTITY, (whole, dec, hex, name) => {
+    if (name !== undefined) return NAMED_ENTITIES[name.toLowerCase()] ?? whole;
+    const code = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+  });
+}
+
+/** Whether *url* leaves this origin. The URL parser drops a tab or newline from anywhere in it first. */
+const isAbsolute = (url) => ABSOLUTE.test(url.replace(/[\t\n\r]/g, ""));
 
 /**
  * The URLs in *css* that point at another origin: every `url(...)` and `@import`.
@@ -59,7 +91,7 @@ export function foreignCss(css) {
   const hits = [];
   for (const m of css.matchAll(CSS_URL)) {
     const url = m.slice(1).find((v) => v !== undefined) ?? "";
-    if (ABSOLUTE.test(url)) hits.push(m[0]);
+    if (isAbsolute(url)) hits.push(m[0]);
   }
   return hits;
 }
@@ -75,16 +107,16 @@ export function foreignLoads(html) {
   const hits = [];
   for (const [tag, , rest] of html.matchAll(ANY_TAG)) {
     const style = attributes(rest).get("style");
-    if (style && foreignCss(unescape(style)).length) hits.push(tag);
+    if (style && foreignCss(decode(style)).length) hits.push(tag);
   }
   for (const [, css] of html.matchAll(STYLE_BLOCK)) hits.push(...foreignCss(css));
   for (const [tag, name, rest] of html.matchAll(LOADING_TAG)) {
-    const attrs = attributes(rest);
-    const urls = [attrs.get("src"), attrs.get("href"), attrs.get("poster"), attrs.get("data")];
+    const attrs = new Map([...attributes(rest)].map(([key, value]) => [key, decode(value)]));
+    const urls = URL_ATTRIBUTES.map((key) => attrs.get(key));
     for (const candidate of (attrs.get("srcset") ?? "").split(",")) urls.push(candidate.trim().split(/\s+/)[0]);
     const rel = (attrs.get("rel") ?? "").toLowerCase().split(/\s+/);
     const ownCanonical = (url) => name.toLowerCase() === "link" && rel.includes("canonical") && url.startsWith(OWN_ORIGIN);
-    if (urls.some((url) => url && ABSOLUTE.test(url) && !(url === attrs.get("href") && ownCanonical(url))))
+    if (urls.some((url) => url && isAbsolute(url) && !(url === attrs.get("href") && ownCanonical(url))))
       hits.push(tag);
   }
   return hits;
@@ -112,10 +144,12 @@ export function textProblems(file, text, denylist) {
 export function checkExport(out, denylist) {
   const problems = [];
   const files = list(out);
-  for (const file of files.filter((f) => f.endsWith(".html"))) {
-    const html = readFileSync(file, "utf8");
-    if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
-    for (const tag of foreignLoads(html)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
+  for (const file of files.filter((f) => /\.(?:html|svg)$/i.test(f))) {
+    const markup = readFileSync(file, "utf8");
+    if (file.endsWith(".html") && !markup.includes('http-equiv="Content-Security-Policy"'))
+      problems.push(`${file} has no CSP <meta>`);
+    // An SVG file fetches through <image>/<use> and its CSS as a page does.
+    for (const tag of foreignLoads(markup)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
   }
   for (const file of files.filter((f) => f.endsWith(".css")))
     for (const url of foreignCss(readFileSync(file, "utf8")))

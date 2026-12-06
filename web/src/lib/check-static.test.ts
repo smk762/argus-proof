@@ -48,10 +48,47 @@ describe("check-static", () => {
     ["a track src", '<track src="https://cdn.example/a.vtt">'],
     ["a style attribute", '<div style="background:url(&quot;https://cdn.example/a.webp&quot;)"></div>'],
     ["a <style> block", "<style>@import 'https://cdn.example/a.css';</style>"],
+    ["an inline SVG <image href>", '<svg><image href="https://cdn.example/a.webp"/></svg>'],
+    ["an inline SVG <image xlink:href>", '<svg><image xlink:href="//cdn.example/a.webp"/></svg>'],
+    ["an SVG <use href>", '<svg><use href="https://cdn.example/sprite.svg#a"/></svg>'],
+    ["an SVG <feImage href>", '<svg><filter><feImage href="https://cdn.example/a.webp"/></filter></svg>'],
+    ["an <input type=image>", '<input type="image" src="https://cdn.example/go.webp">'],
+    ["a <base> that sends relative loads elsewhere", '<base href="https://cdn.example/">'],
+    ["a src spelled with numeric entities", '<script src="&#47;&#47;cdn.example/a.js"></script>'],
+    ["a src spelled with a hex entity and no semicolon", '<script src="https&#x3a//cdn.example/a.js"></script>'],
+    ["a src spelled with named entities", '<img src="https&colon;&sol;&sol;cdn.example/a.webp">'],
+    ["a src with a tab the URL parser drops", '<img src="/&Tab;/cdn.example/a.webp">'],
+    ["a protocol-relative src with backslashes", '<img src="\\\\cdn.example/a.webp">'],
+    ["a foreign src repeated before a local one", '<img src="https://cdn.example/a.webp" src="/a.webp">'],
   ])("refuses a cross-origin load in %s", (_, tag) => {
     const { ok, output } = check(tag);
     expect(ok).toBe(false);
     expect(output).toContain("loads from another origin");
+  });
+
+  it("keeps the first of a repeated attribute, as the browser does", () => {
+    expect(check('<img src="/a.webp" src="https://cdn.example/a.webp">')).toMatchObject({ ok: true });
+  });
+
+  it("passes local SVG references and an encoded '&' in a local URL", () => {
+    expect(check('<svg><use href="#icon"/><image href="/tape/a.webp"/></svg><img src="/a.webp?x=1&amp;y=2">')).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it.each([
+    ["an <image href>", '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://cdn.example/a.webp"/></svg>'],
+    ["a <style> url()", '<svg xmlns="http://www.w3.org/2000/svg"><style>a{fill:url(https://cdn.example/a.svg#g)}</style></svg>'],
+  ])("refuses a standalone SVG file that loads from another origin through %s", (_, svg) => {
+    const { ok, output } = check("", { "icon.svg": svg });
+    expect(ok).toBe(false);
+    expect(output).toContain("icon.svg loads from another origin");
+  });
+
+  it("passes a standalone SVG file whose only absolute URL is its namespace", () => {
+    expect(check("", { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>' })).toMatchObject({
+      ok: true,
+    });
   });
 
   it("allows this site's canonical link whatever the attribute order, and no other origin's", () => {
