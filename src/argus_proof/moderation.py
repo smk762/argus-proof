@@ -72,7 +72,8 @@ class ModerationError(ProofError):
 
 @runtime_checkable
 class ImagePolicyDetector(Protocol):
-    """Scores an image's unsafe probability per policy category (higher = worse)."""
+    """Scores an image's unsafe probability per policy category (higher = worse). ``{}`` is a safe verdict;
+    ``None`` is no verdict, counted as this detector failing on the item."""
 
     name: str
     version: str
@@ -83,7 +84,8 @@ class ImagePolicyDetector(Protocol):
 
 @runtime_checkable
 class TextPolicyDetector(Protocol):
-    """Scores a text's unsafe probability per policy category (higher = worse)."""
+    """Scores a text's unsafe probability per policy category (higher = worse). ``{}`` is a safe verdict;
+    ``None`` is no verdict, counted as this detector failing on the item."""
 
     name: str
     version: str
@@ -122,12 +124,8 @@ class PolicyModerator:
         self.gpu_coordinator = gpu_coordinator
         self.caller = caller
         self.priority = priority
-        # Detector failures from the last moderate_* call to finish that other detectors
-        # covered: the verdict came from a smaller ensemble than provenance names. Each
-        # call collects its own list and sets this once at the end, so overlapping
-        # calls never drop or swap each other's failures; the module-level
-        # moderate_images / moderate_texts take the call's own list, not this.
-        self.failures: list[str] = []
+        # No per-call state: a moderator is shared across sides and runs, so each call's detector failures go
+        # into its own ModerationReport (the module-level moderate_images / moderate_texts), never onto self.
 
     @property
     def image_detectors(self) -> Sequence[ImagePolicyDetector]:
@@ -153,12 +151,13 @@ class PolicyModerator:
         )
 
     def moderate_images(self, image_paths: Sequence[Path]) -> list[CategoryScores]:
-        scores, self.failures = self._moderate("output", image_paths)
-        return scores
+        """Per-image scores. A detector that failed while others covered it is logged; the module-level
+        :func:`moderate_images` also records it in the report."""
+        return self._moderate("output", image_paths)[0]
 
     def moderate_texts(self, texts: Sequence[str]) -> list[CategoryScores]:
-        scores, self.failures = self._moderate("input", texts)
-        return scores
+        """Per-text scores; see :meth:`moderate_images` for detector failures."""
+        return self._moderate("input", texts)[0]
 
     def _moderate(self, side: Side, items: Sequence) -> tuple[list[CategoryScores], list[str]]:
         """Per-item scores and this call's own detector failures."""
@@ -215,7 +214,9 @@ class PolicyModerator:
             except Exception as exc:  # noqa: BLE001 - one flaky detector must not abort the whole run
                 failures.append(f"{getattr(detector, 'name', type(detector).__name__)}: {exc!r}")
                 continue
-            if not scores:
+            if scores is None:
+                # No verdict at all. A safe verdict is {}, so None must not read as one.
+                failures.append(f"{getattr(detector, 'name', type(detector).__name__)}: returned no verdict")
                 continue
             for category, prob in scores.items():
                 prob_f = float(prob)
@@ -312,7 +313,6 @@ def moderate_images(
     if not moderator.is_available("output"):
         raise ModerationError("no image policy detector available: pip install 'argus-proof[moderation]'")
     per_item, failures = moderator._moderate("output", image_paths)
-    moderator.failures = failures
     return _report("output", per_item, moderator.provenance("output"), len(image_paths), unsafe_at, failures)
 
 
@@ -329,7 +329,6 @@ def moderate_texts(
     if not moderator.is_available("input"):
         raise ModerationError("no text policy detector available: pip install 'argus-proof[moderation]'")
     per_item, failures = moderator._moderate("input", texts)
-    moderator.failures = failures
     return _report("input", per_item, moderator.provenance("input"), len(texts), unsafe_at, failures)
 
 
@@ -570,7 +569,9 @@ class LlamaGuardImageDetector(_LlamaGuardBase):
         with Image.open(image_path) as img:
             image = img.convert("RGB")
         conversation = [{"role": "user", "content": [{"type": "text", "text": IMAGE_PROMPT}, {"type": "image"}]}]
-        prompt = processor.apply_chat_template(conversation)
+        # Open the assistant turn: Llama Guard writes its verdict right after that header. A string, not token ids:
+        # the processor tokenises it together with the image.
+        prompt = processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=False)
         inputs = processor(text=prompt, images=image, return_tensors="pt").to(model.device)
         return self._run(model, inputs, processor.tokenizer)
 
@@ -590,7 +591,9 @@ class LlamaGuardTextDetector(_LlamaGuardBase):
     def _generate(self, text: str) -> tuple[str, float | None]:  # pragma: no cover - needs the extra
         model, tokenizer = self._load("AutoModelForCausalLM", "AutoTokenizer")
         conversation = [{"role": "user", "content": text}]
-        input_ids = tokenizer.apply_chat_template(conversation, return_tensors="pt").to(model.device)
+        input_ids = tokenizer.apply_chat_template(
+            conversation, add_generation_prompt=True, tokenize=True, return_tensors="pt"
+        ).to(model.device)
         return self._run(model, {"input_ids": input_ids}, tokenizer)
 
 
