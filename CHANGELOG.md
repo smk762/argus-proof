@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The Docker image runs as a non-root user** (`proof`, uid/gid 1000) instead of root. Its home is `/home/proof`
+  (scorer weight caches under `/home/proof/.cache`). Mounted runs, reports and cache directories must be writable by uid
+  1000: on an existing host, `sudo chown -R 1000:1000` the directories behind `ARGUS_PROOF_RUNS_DIR` and
+  `ARGUS_PROOF_REPORTS_DIR` (argus-studio: `out/proof`).
 - argus-cortex `>=0.18,<0.19` (was `>=0.16,<0.17`) (#170).
 - **A service URL that is set but malformed is an error, not a skipped scorer.** `PROOF_NUDENET_URL=ftp://...` used to
   leave the safety scorer off without a word, and a bad `PROOF_PUPPET_URL` left pose off with a warning. A value that

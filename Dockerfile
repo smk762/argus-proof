@@ -61,6 +61,18 @@ RUN python -m pip install --no-cache-dir \
             "opencv-python-headless==$cv"; \
     fi
 
+# Run unprivileged: uid/gid 1000, the suite convention and the usual first host user, so bind-mounted
+# runs, reports and model caches stay writable without a chown. The code under /app stays root-owned;
+# the user owns only the default runs/ and reports/ dirs (used when ARGUS_PROOF_RUNS_DIR /
+# ARGUS_PROOF_REPORTS_DIR are unset) and its home, where the scorers' weight caches live.
+RUN groupadd --gid 1000 proof \
+    && useradd --uid 1000 --gid 1000 --create-home --home-dir /home/proof --shell /usr/sbin/nologin proof \
+    && mkdir -p /app/runs /app/reports /home/proof/.cache \
+    && chown proof:proof /app/runs /app/reports \
+    && chown -R proof:proof /home/proof
+ENV HOME=/home/proof
+USER proof
+
 EXPOSE 8104
 CMD ["argus-proof", "serve", "--port", "8104", "--cors"]
 

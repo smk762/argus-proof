@@ -186,6 +186,16 @@ def test_the_image_fetches_no_model_weights() -> None:
     assert [b for b in banned if b in dockerfile] == []
 
 
+def test_the_image_runs_as_a_non_root_user() -> None:
+    # The server takes uploads and drives ComfyUI and the scorers; a process that escapes it must not be root in the
+    # container. The last USER wins, so it must name a non-root user (uid 1000, the suite convention).
+    lines = (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+    users = [line.split(None, 1)[1].strip() for line in lines if line.strip().upper().startswith("USER ")]
+    assert users, "the Dockerfile sets no USER, so the container runs as root"
+    assert users[-1] not in {"root", "0", "0:0", "root:root"}
+    assert re.search(r"useradd\b[^\n]*--uid 1000\b[^\n]*\b" + re.escape(users[-1]) + r"\b", "\n".join(lines))
+
+
 def test_every_test_claude_md_cites_exists() -> None:
     # INVARIANTS.md and CLAUDE.md's gap rows name their checks; a renamed or deleted test must not leave a row
     # pointing at nothing, which would read as enforced.
