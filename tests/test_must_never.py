@@ -185,6 +185,37 @@ def test_the_image_fetches_no_model_weights() -> None:
     banned = ("huggingface", "hf_hub", "snapshot_download", "hf download", "llama", "nudenet", *WEIGHT_SUFFIXES)
     assert [b for b in banned if b in dockerfile] == []
 
+    # The Dockerfile's text is not the whole image (audit pack-argus-proof-bd5ce3f207). A script copied from the build
+    # context and run, or a base image that bakes weights in, would pass the scan above. So the final stage takes
+    # nothing from the context, only the build stage's wheel (built from src/, where no weight file is committed:
+    # test_no_model_weights_are_committed), and every base image is one of the known code-only ones. That also keeps
+    # .git and its history out of the image (audit pack-argus-proof-5dd411b654). Still unchecked: a pip dependency
+    # that downloads weights while it installs.
+    stages = _dockerfile_stages()
+    assert {base for base, _ in stages} <= {"python:3.11-slim"}, [base for base, _ in stages]
+    final = stages[-1][1]
+    copies = [line for line in final if line.upper().startswith(("COPY ", "ADD "))]
+    from_build = [line for line in copies if "--from=" in line.lower()]
+    assert copies == from_build, f"the runtime stage copies from the build context: {copies}"
+    mounts = [m for line in final for m in re.findall(r"--mount=\S+", line)]
+    assert all("from=" in m for m in mounts), f"the runtime stage mounts the build context: {mounts}"
+    # ...but it still ships the GPU tenant manifest where argus-cortex looks for it (the working directory, /app).
+    assert any(line.split()[-1] == "/app/gpu-tenant.yaml" for line in from_build), from_build
+
+
+def _dockerfile_stages() -> list[tuple[str, list[str]]]:
+    """``(base image, instructions)`` per stage, with continuation lines joined and comments dropped."""
+    joined = re.sub(r"\\\n", " ", (ROOT / "Dockerfile").read_text(encoding="utf-8"))
+    stages: list[tuple[str, list[str]]] = []
+    for line in (raw.strip() for raw in joined.splitlines()):
+        if not line or line.startswith("#"):
+            continue
+        if line.upper().startswith("FROM "):
+            stages.append((line.split()[1], []))
+        elif stages:
+            stages[-1][1].append(line)
+    return stages
+
 
 def test_the_image_runs_as_a_non_root_user() -> None:
     # The server takes uploads and drives ComfyUI and the scorers; a process that escapes it must not be root in the
