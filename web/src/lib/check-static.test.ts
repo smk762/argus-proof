@@ -48,10 +48,36 @@ describe("check-static", () => {
     ["a track src", '<track src="https://cdn.example/a.vtt">'],
     ["a style attribute", '<div style="background:url(&quot;https://cdn.example/a.webp&quot;)"></div>'],
     ["a <style> block", "<style>@import 'https://cdn.example/a.css';</style>"],
+    // URLs a browser normalises into another origin (audit pack-argus-proof-406f345f13)
+    ["a backslash after the slash", '<script src="/\\cdn.example/a.js"></script>'],
+    ["a tab inside the slashes", '<script src="/\t/cdn.example/a.js"></script>'],
+    ["a newline inside the slashes", '<img src="/\n/cdn.example/a.webp">'],
+    ["two backslashes", '<link rel="stylesheet" href="\\\\cdn.example/a.css">'],
+    ["slashes spelled as character references", '<img src="&#47;&#x2F;cdn.example/a.webp">'],
+    ["a style backslash URL", '<div style="background:url(/\\cdn.example/a.webp)"></div>'],
+    // the browser keeps a repeated attribute's first value (audit pack-argus-proof-478bdb19a6)
+    ["the first of two srcs", '<img src="https://cdn.example/a.webp" src="/ok.webp">'],
+    // more tags that load or redirect (audit pack-argus-proof-ca9e95b3e8)
+    ["a <base>", '<base href="https://cdn.example/">'],
+    ["an SVG <image> href", '<svg><image href="https://cdn.example/a.webp"/></svg>'],
+    ["an SVG <use> xlink:href", '<svg><use xlink:href="//cdn.example/s.svg#i"/></svg>'],
+    ["an <input type=image>", '<input type="image" src="https://cdn.example/a.webp">'],
+    ["a <frame>", '<frame src="https://cdn.example/">'],
+    ["a meta refresh", '<meta http-equiv="refresh" content="0;url=https://cdn.example/">'],
+    ["a preload imagesrcset", '<link rel="preload" as="image" imagesrcset="/a.webp 1x, https://cdn.example/b.webp 2x">'],
+    ["a background attribute", '<table background="https://cdn.example/a.webp"></table>'],
+    ["the site's own origin outside the canonical link", '<img src="https://proof.dragonhound.dev/a.webp">'],
   ])("refuses a cross-origin load in %s", (_, tag) => {
     const { ok, output } = check(tag);
     expect(ok).toBe(false);
     expect(output).toContain("loads from another origin");
+  });
+
+  it("passes same-origin references in the newly checked tags, and links to follow", () => {
+    const body =
+      '<svg><use href="#icon"/><image href="/a.webp"/></svg><input type="image" src="/go.webp">' +
+      '<meta http-equiv="refresh" content="30"><a href="https://github.com/smk762/argus-proof">source</a>';
+    expect(check(body)).toMatchObject({ ok: true });
   });
 
   it("allows this site's canonical link whatever the attribute order, and no other origin's", () => {
