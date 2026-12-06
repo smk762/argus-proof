@@ -22,6 +22,7 @@ NEEDS_A_SERVICE = {"safety", "pose"}
 
 def main() -> int:
     for name in PACKAGES:
+        # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import - names from the PACKAGES constant only
         module = importlib.import_module(name)  # raises with the real traceback
         print(f"import {name} {getattr(module, '__version__', '')}".rstrip())
 
