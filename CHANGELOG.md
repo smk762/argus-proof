@@ -37,18 +37,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (scorer weight caches under `/home/proof/.cache`). Mounted runs, reports and cache directories must be writable by uid
   1000: on an existing host, `sudo chown -R 1000:1000` the directories behind `ARGUS_PROOF_RUNS_DIR` and
   `ARGUS_PROOF_REPORTS_DIR` (argus-studio: `out/proof`).
-- argus-cortex `>=0.18,<0.19` (was `>=0.16,<0.17`) (#170).
+- argus-cortex is pinned `>=0.18,<0.19` (was `>=0.16,<0.17`): 0.18's `argus_cortex.settings` reads echo's admin token
+  from the suite file (#170), and 0.16's `peers` and 0.15's broker selection below need it too.
 - **A service URL that is set but malformed is an error, not a skipped scorer.** `PROOF_NUDENET_URL=ftp://...` used to
   leave the safety scorer off without a word, and a bad `PROOF_PUPPET_URL` left pose off with a warning. A value that
   is not an absolute `http(s)` URL now raises `PeerRefused`, naming the variable and never the value:
   `argus-proof serve` refuses to start, and a CLI run stops. An unset URL behaves as before.
-- argus-cortex is pinned `>=0.16,<0.17`. `ARGUS_GPU_BROKER_FALLBACK` is gone from `.env.example` (it still works).
 
 - **`ARGUS_GPU_BROKER_URL` and `ARGUS_GPU_BROKER_TOKEN` are all the GPU broker needs** (argus-cortex 0.15,
   argus-cortex#204, argus-iris#47). The URL alone selects argus-iris; the tenant comes from `gpu-tenant.yaml`, which
   the image ships at `/app/gpu-tenant.yaml`, where cortex looks for it. `ARGUS_GPU_COORDINATOR` and
-  `ARGUS_GPU_TENANT_MANIFEST` are gone from `.env.example` and the README. An explicit `ARGUS_GPU_COORDINATOR` still
-  wins.
+  `ARGUS_GPU_TENANT_MANIFEST` are gone from `.env.example` and the README, and `ARGUS_GPU_BROKER_FALLBACK` from
+  `.env.example` (it still works). An explicit `ARGUS_GPU_COORDINATOR` still wins.
 - **`argus-proof serve` registers with iris at startup** (`argus_cortex.gpu.aregistered` in its lifespan), keeps it
   registered and signs off at shutdown, so the broker knows proof's kinds before its first lease. It never holds up
   startup; a read-only server stays off the broker. The CLI still registers with its first lease.
@@ -59,11 +59,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its `pass_rate` comes from the same mismatched counts.
 - The remote backend removes the images and manifest it wrote on any failure, not only a `BackendError` (a progress
   sink that raises mid-run, say).
-- The hosted demo's `check-static.mjs` also refuses foreign loads through SVG `<image>`/`<use>`/`<feImage>`,
-  `<input type=image>` and `<base>`, in standalone `.svg` files, and in URLs spelled with HTML entities, a tab or
-  backslashes; a repeated attribute is read as its first copy, as a browser does.
-- CI: every GitHub Action in `ci.yml` and `release.yml` is pinned to a commit SHA, and the demo deploys only for a
-  push to this repository's own `dev`.
+- The hosted demo's `check-static.mjs` resolves each URL as a browser does (tab/CR/LF dropped, `\` read as `/`,
+  character references decoded) instead of matching a `//` prefix, and reads a repeated attribute as its first copy.
+  It checks `src`, `href`/`xlink:href` (not on `<a>`), `srcset`/`imagesrcset`, `poster` and `background` on every tag
+  (SVG `<image>`/`<use>`/`<feImage>`, `<input type=image>`, `<frame>`), `<meta http-equiv=refresh>` targets and
+  standalone `.svg` files, and refuses any `<base>`.
+- CI: every GitHub Action in `ci.yml`, `release.yml` and `pages.yml` is pinned to a commit SHA, and the demo deploys
+  only for a push to this repository's own `dev`. A deploy in flight is never cancelled: deploys queue per environment
+  (staging, production).
+- Supply chain: Dependabot and uv wait 7 days before taking a new release (argus-cortex, the suite's own, exempt).
+- Policy moderation: a detector that returns no verdict (`None`) counts as that detector failing on the item, never as
+  safe (`{}` is the safe verdict); with no other detector covering it the item is a `ModerationError`. Each
+  `ModerationReport` carries its own detector failures, and `PolicyModerator.failures` is gone: a moderator shared by
+  the input and output sides, or by two runs, no longer holds one call's failures for the next to overwrite. Both
+  Llama Guard prompts open the assistant turn (`add_generation_prompt=True`), where the model writes its verdict.
+- The Docker image no longer carries the source tree, its `.git` history or the git binary: a build stage makes the
+  wheel, and the runtime stage installs it and copies only `gpu-tenant.yaml` to `/app`.
 - `gate --max-pose-cluster-share` (`AcceptanceThresholds.max_pose_cluster_share`) given without
   `--min-pose-diversity` turns the pose gate on instead of being silently ignored. The field is now optional (`None` =
   unset; the ceiling is still 0.75 when only the floor is set). Wire `PROOF_VERSION` 1.18 (additive)
