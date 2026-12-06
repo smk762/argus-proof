@@ -168,8 +168,15 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
     # clamping would hide that and inflate the Wilson bound, so it fails instead.
     n_passed = agg.n_passed
     consistent = n_passed <= n
+    inconsistent = f"inconsistent report: {n_passed} passed > {n} groups; the pass count is on another basis"
 
-    if thresholds.min_pass_rate is not None:
+    # The pass_rate comes from the same counts, so it can't be trusted either: an inconsistent report fails
+    # whichever pass-rate check is configured.
+    if thresholds.min_pass_rate is not None and not consistent:
+        checks.append(
+            GateCheck(name="pass_rate", passed=False, threshold=thresholds.min_pass_rate, detail=inconsistent)
+        )
+    elif thresholds.min_pass_rate is not None:
         ok = agg.pass_rate >= thresholds.min_pass_rate
         checks.append(
             GateCheck(
@@ -187,7 +194,7 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
                 name="pass_rate_ci_lower",
                 passed=False,
                 threshold=thresholds.min_pass_rate_ci_lower,
-                detail=f"inconsistent report: {n_passed} passed > {n} groups; the pass count is on another basis",
+                detail=inconsistent,
             )
         )
     elif thresholds.min_pass_rate_ci_lower is not None:

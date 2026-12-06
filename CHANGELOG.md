@@ -55,6 +55,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `gate`: a report with more passes than groups fails a `--min-pass-rate` check too, not only the Wilson-bound one;
+  its `pass_rate` comes from the same mismatched counts.
+- The remote backend removes the images and manifest it wrote on any failure, not only a `BackendError` (a progress
+  sink that raises mid-run, say).
+- The hosted demo's `check-static.mjs` also refuses foreign loads through SVG `<image>`/`<use>`/`<feImage>`,
+  `<input type=image>` and `<base>`, in standalone `.svg` files, and in URLs spelled with HTML entities, a tab or
+  backslashes; a repeated attribute is read as its first copy, as a browser does.
+- CI: every GitHub Action in `ci.yml` and `release.yml` is pinned to a commit SHA, and the demo deploys only for a
+  push to this repository's own `dev`.
 - `gate --max-pose-cluster-share` (`AcceptanceThresholds.max_pose_cluster_share`) given without
   `--min-pose-diversity` turns the pose gate on instead of being silently ignored. The field is now optional (`None` =
   unset; the ceiling is still 0.75 when only the floor is set). Wire `PROOF_VERSION` 1.18 (additive)

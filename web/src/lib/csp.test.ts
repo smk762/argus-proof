@@ -18,6 +18,7 @@ describe("csp.mjs", () => {
     copyFileSync(join(SCRIPTS, "csp.mjs"), join(dir, "csp.mjs"));
     const out = join(dir, "out");
     mkdirSync(out);
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag - a temp dir this test made, and the constant PAGE
     writeFileSync(join(out, "index.html"), PAGE);
     execFileSync(process.execPath, [join(dir, "csp.mjs"), out], { env: { ...process.env, ...env } });
     return out;

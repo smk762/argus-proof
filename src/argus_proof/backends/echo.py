@@ -65,9 +65,10 @@ from argus_proof.service_origin import service_origin
 logger = structlog.get_logger()
 
 ENV_ECHO_URL = "PROOF_ECHO_URL"
-ENV_ECHO_ADMIN_TOKEN = "PROOF_ECHO_ADMIN_TOKEN"
+# The names of the environment variables the admin token is read from, not a token: the value is never in code.
+ENV_ECHO_ADMIN_TOKEN = "PROOF_ECHO_ADMIN_TOKEN"  # nosec B105
 # The suite-wide copy of echo's ARGUS_ADMIN_TOKEN, so a host keeps one in its suite file (#170).
-ENV_SUITE_ECHO_ADMIN_TOKEN = "ARGUS_ECHO_ADMIN_TOKEN"
+ENV_SUITE_ECHO_ADMIN_TOKEN = "ARGUS_ECHO_ADMIN_TOKEN"  # nosec B105
 ENV_ECHO_IMAGE = "PROOF_ECHO_IMAGE"
 ENV_ECHO_TIMEOUT = "PROOF_ECHO_TIMEOUT"
 
