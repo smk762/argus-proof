@@ -18,6 +18,7 @@ hashes it reports. Credentials are an ``Authorization: Bearer`` header via
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import structlog
@@ -106,12 +107,15 @@ class RemoteBackend:
                 emit(ProgressEvent(run_id=spec.run_id, type="image", seed=img.seed, image_id=img.image_id))
             manifest_path = out_dir / MANIFEST_NAME
             write_manifest(out_dir, manifest)
-        except BackendError as exc:
+        except Exception as exc:
+            # Any failure, not only a BackendError (a progress sink that raises mid-run, say): a failed run leaves
+            # no orphan image and no manifest, and the original error propagates.
             for path in written:
                 path.unlink(missing_ok=True)
             if manifest_path is not None:
                 manifest_path.unlink(missing_ok=True)
-            emit(ProgressEvent(run_id=spec.run_id, type="error", message=str(exc)))
+            with contextlib.suppress(Exception):
+                emit(ProgressEvent(run_id=spec.run_id, type="error", message=str(exc)))
             raise
 
         emit(ProgressEvent(run_id=spec.run_id, type="done", completed=total, total=total))
