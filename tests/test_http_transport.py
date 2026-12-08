@@ -48,6 +48,16 @@ def test_an_http_protocol_error_is_a_backend_error(monkeypatch: pytest.MonkeyPat
         UrllibTransport("http://svc").get_bytes("/x")
 
 
+@pytest.mark.parametrize("base", ["file:///etc", "ftp://svc", "data:text/plain,"])
+def test_a_non_http_url_is_refused_before_anything_is_opened(monkeypatch: pytest.MonkeyPatch, base: str) -> None:
+    def never(req, timeout):  # noqa: ANN001, ANN202
+        raise AssertionError(f"opened {req.full_url}")
+
+    monkeypatch.setattr(http_mod._OPENER, "open", never)
+    with pytest.raises(BackendError, match="must be http or https"):
+        UrllibTransport(base).get_bytes("/passwd")
+
+
 def test_an_empty_json_reply_is_an_empty_object_but_garbage_is_still_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     # ComfyUI answers POST /queue and /interrupt with an empty 200 (#100).
     transport = UrllibTransport("http://svc")
