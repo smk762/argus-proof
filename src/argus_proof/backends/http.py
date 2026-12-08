@@ -103,7 +103,11 @@ class UrllibTransport:
         headers = dict(self.headers)
         if content_type:
             headers["Content-Type"] = content_type
-        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        url = self.base + path
+        # The default opener also reads file:, ftp: and data: URLs; a backend URL is only ever http(s).
+        if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+            raise BackendError(f"{self.label} URL must be http or https, not {url!r}")
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         return self._open(req)
 
     def _loads(self, raw: bytes) -> dict:
