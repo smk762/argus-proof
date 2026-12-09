@@ -58,6 +58,12 @@ def test_a_non_http_url_is_refused_before_anything_is_opened(monkeypatch: pytest
         UrllibTransport(base).get_bytes("/passwd")
 
 
+@pytest.mark.parametrize("scheme", ["file", "ftp", "data"])
+def test_the_opener_has_no_handler_for_other_schemes(scheme: str) -> None:
+    # the URL is checked before opening, but a redirect goes through the opener alone
+    assert scheme not in http_mod._OPENER.handle_open
+
+
 def test_an_empty_json_reply_is_an_empty_object_but_garbage_is_still_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     # ComfyUI answers POST /queue and /interrupt with an empty 200 (#100).
     transport = UrllibTransport("http://svc")
