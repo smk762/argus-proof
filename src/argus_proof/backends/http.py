@@ -48,7 +48,23 @@ class _SameOriginAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
         return new
 
 
-_OPENER = urllib.request.build_opener(_SameOriginAuthRedirectHandler)
+def _http_only_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
+    """build_opener's handlers minus file:, ftp: and data:, so neither a backend URL nor a redirect opens those."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.ProxyHandler(),
+        urllib.request.UnknownHandler(),
+        urllib.request.HTTPHandler(),
+        urllib.request.HTTPSHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+        *handlers,
+    ):
+        opener.add_handler(handler)
+    return opener
+
+
+_OPENER = _http_only_opener(_SameOriginAuthRedirectHandler())
 
 
 def decode_base64_image(encoded: str, *, context: str) -> bytes:
@@ -104,8 +120,8 @@ class UrllibTransport:
         if content_type:
             headers["Content-Type"] = content_type
         url = self.base + path
-        # The default opener also reads file:, ftp: and data: URLs; a backend URL is only ever http(s).
-        if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+        # urlsplit lowercases the scheme; _OPENER has no file:, ftp: or data: handler either, for redirects.
+        if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
             raise BackendError(f"{self.label} URL must be http or https, not {url!r}")
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         return self._open(req)
