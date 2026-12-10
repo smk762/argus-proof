@@ -51,10 +51,7 @@ score = [
     "insightface>=0.7",
     "onnxruntime>=1.16",
     "torch>=2.0",
-    "torchmetrics>=1.0",
-    # <5 until torchmetrics' CLIPScore reads transformers 5's get_image_features (it returns an output object, not a
-    # tensor, and clip_score crashed the whole scoring pass); scripts/check_scorers.py checks the pair.
-    "transformers>=4.38,<5",
+    "transformers>=4.38",
     "pyiqa>=0.1.16",
 ]
 # ImageReward (the `preference` metric). Not in default_scorers(), and it pins

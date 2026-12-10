@@ -22,7 +22,7 @@ import shutil
 import subprocess
 import sys
 
-PACKAGES = ("torch", "torchmetrics", "transformers", "pyiqa", "insightface", "onnxruntime", "PIL", "imagehash")
+PACKAGES = ("torch", "transformers", "pyiqa", "insightface", "onnxruntime", "PIL", "imagehash")
 NEEDS_A_SERVICE = {"safety", "pose"}
 # Libraries the host provides, never a package: the CUDA driver.
 HOST_LIBS = {"libcuda.so.1"}
@@ -55,22 +55,26 @@ def missing_cuda_libs() -> list[str]:
     return [m for m in re.findall(r"^\s*(\S+) => not found", out, re.MULTILINE) if m not in HOST_LIBS]
 
 
-def clip_features_are_tensors() -> bool:
-    """Whether transformers' CLIP ``get_image_features`` returns a tensor, as torchmetrics' CLIPScore needs (it calls
-    ``.norm`` on it). transformers 5 returns an output object, which crashed clip_score and the whole scoring pass.
-    A tiny random model: no weights downloaded."""
+def clip_embeds_are_tensors() -> bool:
+    """Whether ``CLIPModel``'s forward still returns ``image_embeds`` and ``text_embeds`` tensors, which proof's CLIP
+    score reads. transformers 5 changed ``get_image_features`` to an output object, which crashed torchmetrics'
+    CLIPScore and the whole scoring pass (#109); this catches the next such change. A tiny random model: nothing
+    downloaded."""
     import torch
     from transformers import CLIPConfig, CLIPModel
 
     small = {"hidden_size": 8, "intermediate_size": 16, "num_attention_heads": 2, "num_hidden_layers": 1}
     config = CLIPConfig(
-        text_config=small,
+        text_config={**small, "vocab_size": 64, "max_position_embeddings": 16},
         vision_config={**small, "image_size": 32, "patch_size": 16},
         projection_dim=8,
     )
     with torch.no_grad():
-        out = CLIPModel(config).eval().get_image_features(pixel_values=torch.zeros(1, 3, 32, 32))
-    return isinstance(out, torch.Tensor)
+        out = CLIPModel(config).eval()(
+            input_ids=torch.ones(1, 4, dtype=torch.long), pixel_values=torch.zeros(1, 3, 32, 32)
+        )
+    image, text = getattr(out, "image_embeds", None), getattr(out, "text_embeds", None)
+    return isinstance(image, torch.Tensor) and isinstance(text, torch.Tensor) and image.shape == text.shape == (1, 8)
 
 
 def main() -> int:
@@ -94,8 +98,8 @@ def main() -> int:
     if missing:
         print(f"unavailable scorers: {', '.join(missing)}", file=sys.stderr)
         failed = True
-    if not clip_features_are_tensors():
-        print("clip_score: transformers' CLIP returns no tensor, torchmetrics' CLIPScore would crash", file=sys.stderr)
+    if not clip_embeds_are_tensors():
+        print("clip_score: transformers' CLIPModel returns no image_embeds/text_embeds tensors", file=sys.stderr)
         failed = True
     if libs := missing_cuda_libs():
         print(f"onnxruntime-gpu: the CUDA provider can't load, missing {', '.join(libs)}", file=sys.stderr)
