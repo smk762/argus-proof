@@ -66,6 +66,10 @@ def _http_only_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.O
 
 _OPENER = _http_only_opener(_SameOriginAuthRedirectHandler())
 
+# The most one response may hold. A remote /generate reply carries the whole grid as base64 PNGs, so this is generous;
+# it bounds memory against a runaway or hostile server, which a timeout alone does not.
+MAX_RESPONSE_BYTES = 1 << 30
+
 
 def decode_base64_image(encoded: str, *, context: str) -> bytes:
     """Decode a base64 image (tolerating a ``data:...;base64,`` prefix), or raise
@@ -100,18 +104,27 @@ class UrllibTransport:
         timeout: float = 30.0,
         headers: dict[str, str] | None = None,
         label: str = "HTTP",
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
     ) -> None:
         self.base = base_url.rstrip("/")
         self.timeout = timeout
         self.headers = dict(headers or {})
         self.label = label
+        self.max_response_bytes = max_response_bytes
 
     def _open(self, req: urllib.request.Request) -> bytes:
+        limit = self.max_response_bytes
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                return resp.read()
+                declared = resp.headers.get("Content-Length") if getattr(resp, "headers", None) else None
+                if declared and declared.isdigit() and int(declared) > limit:
+                    raise BackendError(f"{self.label} response from {req.full_url} is {declared} bytes, over {limit}")
+                body = resp.read(limit + 1)  # one past the cap tells a full-size body from an oversized one
         except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
             raise BackendError(f"{self.label} request to {req.full_url} failed: {exc}") from exc
+        if len(body) > limit:
+            raise BackendError(f"{self.label} response from {req.full_url} is over {limit} bytes")
+        return body
 
     def _request(
         self, path: str, *, data: bytes | None = None, method: str = "GET", content_type: str | None = None
@@ -130,11 +143,15 @@ class UrllibTransport:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         return self._open(req)
 
-    def _loads(self, raw: bytes) -> dict:
+    def _loads(self, raw: bytes, *, empty_ok: bool = False) -> dict:
         # Some endpoints answer a POST with an empty 200 (ComfyUI's /queue and
-        # /interrupt); that's an empty object, not a malformed reply.
+        # /interrupt); that's an empty object, not a malformed reply. A GET always
+        # answers with a body, so an empty one (a proxy's bare 200, a truncated
+        # reply) is an error, not "no results".
         if not raw.strip():
-            return {}
+            if empty_ok:
+                return {}
+            raise BackendError(f"{self.label} returned an empty response")
         try:
             return json.loads(raw)
         except (json.JSONDecodeError, ValueError) as exc:
@@ -144,7 +161,7 @@ class UrllibTransport:
         raw = self._request(
             path, data=json.dumps(payload).encode("utf-8"), method="POST", content_type="application/json"
         )
-        return self._loads(raw)
+        return self._loads(raw, empty_ok=True)
 
     def get_json(self, path: str) -> dict:
         return self._loads(self._request(path))
