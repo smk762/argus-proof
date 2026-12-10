@@ -5,7 +5,7 @@
 //   - no page or SVG file loads anything from another origin: no src, href (but a link's), srcset, poster, data or background
 //     attribute on any tag (SVG's <image>/<use>, <input type=image> and <frame> included) to anywhere else, no
 //     <meta http-equiv=refresh> to one, no <base>, and no CSS url() or @import to one, in a stylesheet, a <style>
-//     block or a style attribute
+//     block or a style attribute, nor in an <iframe srcdoc> document
 //   - the tape is in the export, every image it lists is there, and there is no image under tape/ it doesn't list
 //   - the tape carries no never-run metric (preference) and no path from the recording host or container
 //   - no home or server path, private address or email address in any text file of the export (pages, JS, RSC, JSON)
@@ -44,7 +44,9 @@ const LOCAL_SCHEME = new Set(["data:", "blob:", "about:"]);
 const URL_ATTRS = ["src", "poster", "background"];
 const SRCSET_ATTRS = ["srcset", "imagesrcset"];
 const LINK_TAGS = new Set(["a", "area"]);
-const CONTAINER_PATH = /"\/(?:data|models|srv|mnt)\//;
+// A recording-container root anywhere a path can start: in any string or quoting, mid-message or after file://. Not
+// inside a longer path or a URL's path (/api/models/, example.com/data/), where the root is not a root.
+const CONTAINER_PATH = /(?<![\w.-])\/(?:data|models|srv|mnt)\//;
 // Text the export may carry page data or build-host paths in. Everything else (WebP, PNG, ICO, fonts) is binary.
 const TEXT_FILE = /\.(?:html|js|mjs|cjs|txt|json|css|map|xml|svg|webmanifest|md)$/i;
 
@@ -116,7 +118,8 @@ export function foreignCss(css) {
  * Tags in *html* that load from another origin: on any tag, every URL in `src`, `poster`, `background`, each
  * `srcset` / `imagesrcset` candidate, `href` and `xlink:href` (not on `<a>` / `<area>`) and an `<object>`'s `data`,
  * whatever the quoting or character references, plus a `<meta http-equiv=refresh>` target, any `<base>` (it moves
- * every relative URL on the page) and any foreign CSS in a `<style>` block or a `style` attribute. A
+ * every relative URL on the page), any foreign CSS in a `<style>` block or a `style` attribute, and any of these in
+ * the document an `<iframe srcdoc>` carries. A
  * `<link rel="canonical">` to this site's own origin is not a load, in any attribute order.
  *
  * @param {string} html @returns {string[]} the offending tags
@@ -132,7 +135,9 @@ export function foreignLoads(html) {
       continue;
     }
     const style = attrs.get("style");
-    if (style && foreignCss(style).length) {
+    // An iframe's srcdoc is a document the browser renders and loads from: scan its (already decoded) markup too.
+    const srcdoc = attrs.get("srcdoc");
+    if ((style && foreignCss(style).length) || (srcdoc && foreignLoads(srcdoc).length)) {
       hits.push(tag);
       continue;
     }

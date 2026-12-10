@@ -81,6 +81,21 @@ describe("check-static", () => {
     expect(output).toContain("loads from another origin");
   });
 
+  it.each([
+    ["an image", '<iframe srcdoc="&lt;img src=https://cdn.example/x&gt;"></iframe>'],
+    ["a style attribute", "<iframe srcdoc='<div style=\"background:url(//cdn.example/a.webp)\"></div>'></iframe>"],
+    ["a nested srcdoc", '<iframe srcdoc="&lt;iframe srcdoc=&apos;&lt;script src=//cdn.example/a.js&gt;&lt;/script&gt;&apos;&gt;"></iframe>'],
+  ])("refuses an <iframe srcdoc> document that loads from another origin through %s", (_, tag) => {
+    // audit pack-argus-proof-0fde5993d8
+    const { ok, output } = check(tag);
+    expect(ok).toBe(false);
+    expect(output).toContain("loads from another origin");
+  });
+
+  it("passes an <iframe srcdoc> that loads only from its own origin", () => {
+    expect(check('<iframe srcdoc="&lt;img src=/tape/a.webp&gt;"></iframe>')).toMatchObject({ ok: true });
+  });
+
   it("passes same-origin references in the newly checked tags, and links to follow", () => {
     const body =
       '<svg><use href="#icon"/><image href="/a.webp"/></svg><input type="image" src="/go.webp">' +
@@ -143,5 +158,22 @@ describe("check-static", () => {
     const { ok, output } = check("", { [name]: text });
     expect(ok).toBe(false);
     expect(output).toContain(name);
+  });
+
+  it.each([
+    ["mid-message", "_next/static/chunks/page.js", 'throw Error("failed to open /data/runs/x.safetensors")'],
+    ["in a single-quoted string", "_next/static/chunks/page.js", "const m='/models/foo';"],
+    ["in a template literal", "_next/static/chunks/page.js", "const m=`/srv/proof/${id}`;"],
+    ["after file://", "index.txt", "0:file:///mnt/runs/a.png"],
+  ])("refuses a container path %s", (_, name, text) => {
+    // audit pack-argus-proof-191458face
+    const { ok, output } = check("", { [name]: text });
+    expect(ok).toBe(false);
+    expect(output).toContain(`${name} carries a container path`);
+  });
+
+  it("passes a container root that is only part of a longer path or a URL's path", () => {
+    const js = 'fetch("/api/models/list");const u="https://example.com/data/a";const r="./data/x";';
+    expect(check("", { "_next/static/chunks/page.js": js })).toMatchObject({ ok: true });
   });
 });
