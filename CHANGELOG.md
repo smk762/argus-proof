@@ -56,8 +56,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (scorer weight caches under `/home/proof/.cache`). Mounted runs, reports and cache directories must be writable by uid
   1000: on an existing host, `sudo chown -R 1000:1000` the directories behind `ARGUS_PROOF_RUNS_DIR` and
   `ARGUS_PROOF_REPORTS_DIR` (argus-studio: `out/proof`).
-- argus-cortex is pinned `>=0.18,<0.19` (was `>=0.16,<0.17`): 0.18's `argus_cortex.settings` reads echo's admin token
-  from the suite file (#170), and 0.16's `peers` and 0.15's broker selection below need it too.
+- argus-cortex is pinned `>=0.20,<0.21` (was `>=0.16,<0.17`): 0.20's `pose_wire` is the contract proof reads puppet's
+  comparison with (#217), 0.18's `argus_cortex.settings` reads echo's admin token from the suite file (#170), and
+  0.16's `peers` and 0.15's broker selection below need it too. **Upgrading:** cortex 0.20 sends
+  `ARGUS_GPU_BROKER_TOKEN` over plain `http://` only to loopback or a host listed in `ARGUS_PLAIN_HTTP_KEY_HOSTS`;
+  otherwise the broker counts as unreachable and leases fall back to the host lock, so use https for argus-iris or
+  list its host. Cortex 0.20 also moves the host GPU lock to `/run/argus-gpu` (its ADR-0014): change proof's lock
+  mount along with every other GPU service's.
+- **Puppet's `/compare` reply is validated with argus-cortex's `pose_wire.PoseSetComparison`**, the contract, not a
+  local copy (#217). `PoseComparison.close_excess` is back in `[0, 1]` (wire 1.20), reverting 1.12's widening: puppet
+  clamps it at 0, so a negative value never arrived. A reply outside the contract leaves the comparison "not
+  checked", as any other refused puppet answer does, and a test now fails if proof's limits drift from cortex's.
 - **A service URL that is set but malformed is an error, not a skipped scorer.** `PROOF_NUDENET_URL=ftp://...` used to
   leave the safety scorer off without a word, and a bad `PROOF_PUPPET_URL` left pose off with a warning. A value that
   is not an absolute `http(s)` URL now raises `PeerRefused`, naming the variable and never the value:

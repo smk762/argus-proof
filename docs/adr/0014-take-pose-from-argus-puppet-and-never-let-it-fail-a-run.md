@@ -47,7 +47,8 @@ training poses by design, so "the outputs match training poses" can't be read as
 - **Client.** `PuppetClient` (`scoring/scorers/pose.py`) goes through `argus_cortex.net.fetch`. Only the host in
   `PROOF_PUPPET_URL` (else the suite-wide name, [ADR-0017](0017-find-services-through-cortex-peer-urls.md)) is
   allowed; redirects are not followed. A busy 503 is retried up to 3 times, honouring `Retry-After`. It mirrors only
-  the fields proof reads, ignores unknown ones and refuses a `puppet_version` major other than 1 (#123).
+  the fields proof reads, ignores unknown ones and refuses a `puppet_version` major other than 1 (#123). `/compare`
+  is now read through argus-cortex's `pose_wire` instead ([ADR-0018](0018-read-puppets-comparison-through-cortex-pose-wire.md)).
 - **Scorer.** `PoseScorer` poses each output, runs `/stats` over each image's primary person, and, when the training
   export is readable here (`evaluate.training_export`), compares against training frames sampled to at most 1000. It
   takes no GPU lease: puppet leases its own (#123; `CLAUDE.md` "Facts the code doesn't show").

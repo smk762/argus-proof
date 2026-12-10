@@ -42,5 +42,6 @@ until a person accepts it.
 | [0015](0015-speak-through-argus-echo-with-per-run-clones-and-pinned-weights.md) | Speak through argus-echo over HTTP, with per-run clones, pinned weights and speaker-disjoint references | proposed | 2026-11-22 |
 | [0016](0016-import-heavy-optional-dependencies-lazily.md) | Import heavy optional dependencies lazily, behind extras and `is_available()` | proposed | 2026-07-08 |
 | [0017](0017-find-services-through-cortex-peer-urls.md) | Find services through cortex's `peer_url`: proof's variable first, a malformed URL is an error | proposed | 2026-11-23 |
+| [0018](0018-read-puppets-comparison-through-cortex-pose-wire.md) | Read puppet's comparison through argus-cortex's `pose_wire`, not a local copy | proposed | 2026-12-10 |
 
 `0000-template.md` is cortex's template, not a decision; its link to ADR-0001 points at cortex's record.

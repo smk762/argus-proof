@@ -10,6 +10,7 @@ import httpx
 import pytest
 from argus_cortex.gpu_broker import BrokerCoordinator
 from argus_cortex.gpu_wire import load_tenant_manifest
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR
 from fastapi.testclient import TestClient
 
 from argus_proof import gpu
@@ -46,6 +47,8 @@ class FakeIris:
 def test_the_server_registers_with_iris_at_startup_and_signs_off_at_shutdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    # argus-cortex 0.20 sends the broker token over plain http only to loopback or a listed host.
+    monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, "iris:8120")
     iris = FakeIris()
     monkeypatch.setattr(gpu, "default_coordinator", iris.coordinator)
     with TestClient(create_app(reports_dir=str(tmp_path))) as client:
