@@ -191,30 +191,111 @@ def test_the_image_fetches_no_model_weights() -> None:
     # test_no_model_weights_are_committed), and every base image is one of the known code-only ones. That also keeps
     # .git and its history out of the image (audit pack-argus-proof-5dd411b654). Still unchecked: a pip dependency
     # that downloads weights while it installs.
-    stages = _dockerfile_stages()
-    assert {base for base, _ in stages} <= {"python:3.11-slim"}, [base for base, _ in stages]
-    final = stages[-1][1]
-    copies = [line for line in final if line.upper().startswith(("COPY ", "ADD "))]
-    from_build = [line for line in copies if "--from=" in line.lower()]
-    assert copies == from_build, f"the runtime stage copies from the build context: {copies}"
-    mounts = [m for line in final for m in re.findall(r"--mount=\S+", line)]
-    assert all("from=" in m for m in mounts), f"the runtime stage mounts the build context: {mounts}"
+    assert _runtime_stage_problems((ROOT / "Dockerfile").read_text(encoding="utf-8")) == []
     # ...but it still ships the GPU tenant manifest where argus-cortex looks for it (the working directory, /app).
-    assert any(line.split()[-1] == "/app/gpu-tenant.yaml" for line in from_build), from_build
+    final = _dockerfile_stages()[-1][2]
+    assert any(line.upper().startswith("COPY ") and line.split()[-1] == "/app/gpu-tenant.yaml" for line in final), final
 
 
-def _dockerfile_stages() -> list[tuple[str, list[str]]]:
-    """``(base image, instructions)`` per stage, with continuation lines joined and comments dropped."""
-    joined = re.sub(r"\\\n", " ", (ROOT / "Dockerfile").read_text(encoding="utf-8"))
-    stages: list[tuple[str, list[str]]] = []
+# Every image a stage may start FROM, by repository (tag and digest stripped): code only.
+CODE_ONLY_IMAGES = {"python"}
+# External images the runtime stage may take files from, and exactly which files (audit pack-argus-proof-c3c83925ae).
+EXTERNAL_COPY_SOURCES = {"ghcr.io/astral-sh/uv": {"/uv", "/uvx"}}
+# What the runtime stage may take from the build stage: the tenant manifest, and the wheels it installs through a
+# bind mount. Not a directory such as /src, which holds the whole build context (audit pack-argus-proof-4e7bcbc892).
+BUILD_STAGE_SOURCES = {"/src/gpu-tenant.yaml", "/dist"}
+
+
+def _repository(image: str) -> str:
+    """``ghcr.io/astral-sh/uv:0.13.5@sha256:…`` → ``ghcr.io/astral-sh/uv``; ``python:3.11-slim`` → ``python``."""
+    image = image.split("@", 1)[0]
+    head, _, last = image.rpartition("/")
+    return f"{head}/{last.split(':', 1)[0]}" if head else last.split(":", 1)[0]
+
+
+def _dockerfile_stages(text: str | None = None) -> list[tuple[str, str | None, list[str]]]:
+    """``(base image, alias, instructions)`` per stage, with continuation lines joined and comments dropped.
+
+    ``FROM`` flags (``--platform=…``) are skipped, so the base is the image, not the flag
+    (audit pack-argus-proof-51ebaf2dc3)."""
+    if text is None:
+        text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    joined = re.sub(r"\\\r?\n", " ", text)
+    stages: list[tuple[str, str | None, list[str]]] = []
     for line in (raw.strip() for raw in joined.splitlines()):
         if not line or line.startswith("#"):
             continue
         if line.upper().startswith("FROM "):
-            stages.append((line.split()[1], []))
+            words = [w for w in line.split()[1:] if not w.startswith("--")]
+            alias = words[2] if len(words) >= 3 and words[1].upper() == "AS" else None
+            stages.append((words[0], alias, []))
         elif stages:
-            stages[-1][1].append(line)
+            stages[-1][2].append(line)
     return stages
+
+
+def _runtime_stage_problems(text: str) -> list[str]:
+    """Why the runtime (last) stage could carry something other than code, or [] if it can't.
+
+    Every base image is a code-only one. The runtime stage takes nothing from the build context: each COPY/ADD and
+    each bind mount names a source with ``--from=`` / ``from=``, that source is an earlier stage of this file or an
+    allowed external image, and the paths it takes are the allowed ones."""
+    stages = _dockerfile_stages(text)
+    problems = [
+        f"base image {base!r} is not code-only" for base, _, _ in stages if _repository(base) not in CODE_ONLY_IMAGES
+    ]
+    earlier = {alias.lower(): base for base, alias, _ in stages[:-1] if alias}
+    earlier.update({str(i): base for i, (base, _, _) in enumerate(stages[:-1])})
+
+    def check(kind: str, source: str | None, paths: list[str], line: str) -> None:
+        if source is None:
+            problems.append(f"{kind} from the build context: {line}")
+        elif source.lower() in earlier:
+            bad = [p for p in paths if p not in BUILD_STAGE_SOURCES]
+            if bad:
+                problems.append(
+                    f"{kind} takes {bad} from stage {source!r}, not only {sorted(BUILD_STAGE_SOURCES)}: {line}"
+                )
+        elif _repository(source) in EXTERNAL_COPY_SOURCES:
+            bad = [p for p in paths if p not in EXTERNAL_COPY_SOURCES[_repository(source)]]
+            if bad:
+                problems.append(f"{kind} takes {bad} from image {source!r}: {line}")
+        else:
+            problems.append(f"{kind} from {source!r}, which is neither an earlier stage nor an allowed image: {line}")
+
+    for line in stages[-1][2] if stages else []:
+        words = line.split()
+        if words[0].upper() in ("COPY", "ADD"):
+            flags = {k.lower(): v for k, _, v in (w[2:].partition("=") for w in words[1:] if w.startswith("--"))}
+            args = [w for w in words[1:] if not w.startswith("--")]
+            check(words[0].upper(), flags.get("from"), args[:-1], line)
+        for mount in re.findall(r"--mount=(\S+)", line):
+            opts = dict(o.partition("=")[::2] for o in mount.split(","))
+            if opts.get("type", "bind") == "bind":
+                check("mount", opts.get("from") or None, [opts.get("source") or opts.get("src") or "/"], line)
+    return problems
+
+
+def test_the_runtime_stage_check_catches_every_way_in() -> None:
+    ok = (
+        "FROM --platform=linux/amd64 python:3.11-slim AS build\nRUN make\n"
+        "FROM python:3.11-slim\n"
+        "COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:abc /uv /uvx /bin/\n"
+        "COPY --from=build /src/gpu-tenant.yaml /app/gpu-tenant.yaml\n"
+        "RUN --mount=type=bind,from=build,source=/dist,target=/dist pip install /dist/*.whl\n"
+    )
+    assert _runtime_stage_problems(ok) == []
+    assert _dockerfile_stages(ok)[0][:2] == ("python:3.11-slim", "build")
+    for bad in (
+        "FROM --platform=linux/amd64 ghcr.io/x/weights:1 AS build\n",  # a --platform flag hid the base image
+        "COPY --from=ghcr.io/x/weights:latest /models /app/models\n",  # an external image, not a stage
+        "COPY --from=build /src /app\n",  # the whole build context, through the build stage
+        "COPY --from=ghcr.io/astral-sh/uv:0.13.5 /models /models\n",  # an allowed image, a path it isn't allowed
+        "RUN --mount=type=bind,from=someimage,source=/models,target=/m cp -r /m /models\n",
+        "RUN --mount=type=bind,source=/,target=/ctx cp -r /ctx /app\n",  # the build context
+        "COPY weights.bin /app/\n",
+    ):
+        assert _runtime_stage_problems(ok + bad) != [], bad
 
 
 def test_the_image_runs_as_a_non_root_user() -> None:
@@ -227,19 +308,31 @@ def test_the_image_runs_as_a_non_root_user() -> None:
     assert re.search(r"useradd\b[^\n]*--uid 1000\b[^\n]*\b" + re.escape(users[-1]) + r"\b", "\n".join(lines))
 
 
-def test_every_test_claude_md_cites_exists() -> None:
-    # INVARIANTS.md and CLAUDE.md's gap rows name their checks; a renamed or deleted test must not leave a row
-    # pointing at nothing, which would read as enforced.
-    import re
-
-    for doc in ("INVARIANTS.md", "CLAUDE.md"):
-        assert re.search(r"`test_\w+::test_\w+`", (ROOT / doc).read_text(encoding="utf-8")), f"{doc} cites no tests"
-    text = "\n".join((ROOT / doc).read_text(encoding="utf-8") for doc in ("INVARIANTS.md", "CLAUDE.md"))
-    cited = set(re.findall(r"`(test_\w+)::(test_\w+)`", text))
-    missing = [
+def _missing_citations(text: str) -> list[str]:
+    """Every backticked ``module::name`` citation in *text* whose test file or function doesn't exist. Any module or
+    function name counts, not only ``test_``-prefixed ones, so a row citing ``invariants::check_x`` is checked too
+    (audit pack-argus-proof-23e481f356)."""
+    cited = set(re.findall(r"`(\w+)::(\w+)`", text))
+    return [
         f"{module}::{name}"
         for module, name in sorted(cited)
         if not (path := ROOT / "tests" / f"{module}.py").is_file()
-        or not re.search(rf"^def {name}\(", path.read_text(encoding="utf-8"), re.MULTILINE)
+        or not re.search(rf"^(?:async )?def {name}\(", path.read_text(encoding="utf-8"), re.MULTILINE)
     ]
-    assert missing == []
+
+
+def test_every_test_claude_md_cites_exists() -> None:
+    # INVARIANTS.md and CLAUDE.md's gap rows name their checks; a renamed or deleted test must not leave a row
+    # pointing at nothing, which would read as enforced.
+    for doc in ("INVARIANTS.md", "CLAUDE.md"):
+        assert re.search(r"`\w+::\w+`", (ROOT / doc).read_text(encoding="utf-8")), f"{doc} cites no tests"
+    text = "\n".join((ROOT / doc).read_text(encoding="utf-8") for doc in ("INVARIANTS.md", "CLAUDE.md"))
+    assert _missing_citations(text) == []
+
+
+def test_a_citation_without_a_test_prefix_is_still_checked() -> None:
+    assert _missing_citations("`invariants::check_x` `test_must_never::helper_y`") == [
+        "invariants::check_x",
+        "test_must_never::helper_y",
+    ]
+    assert _missing_citations("`test_must_never::_missing_citations`") == []
