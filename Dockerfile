@@ -10,7 +10,8 @@ FROM python:3.11-slim AS build
 # Pin past the eMudhra/emSign incident. A floating :latest tag can stay cached
 # on a pre-0.13.4 digest, which still trusts emSign ECC Root CA - G3.
 # https://discuss.python.org/t/information-for-python-users-regarding-emudhra-emsign-ca-certificate-security-incident/109576
-COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /uvx /bin/
+# Pinned by digest as well: a tag can be re-pushed, and this binary runs as root and sets up the trust store.
+COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /uvx /bin/
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
@@ -24,7 +25,7 @@ RUN if [ -n "$VERSION" ]; then export SETUPTOOLS_SCM_PRETEND_VERSION="$VERSION";
     && uv build --wheel --out-dir /dist
 
 FROM python:3.11-slim
-COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /uvx /bin/
 
 WORKDIR /app
 
