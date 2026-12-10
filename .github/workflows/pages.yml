@@ -38,7 +38,23 @@ jobs:
       group: pages-${{ startsWith(github.ref, 'refs/tags/') && 'production' || 'staging' }}
       cancel-in-progress: false
     steps:
+      # Runs queue in the order their CI finished, not commit order: a dev commit whose CI finished after a newer
+      # one's must not deploy last and leave staging on older code. Only the commit that is still dev's tip deploys;
+      # a stale one skips (the plan step doesn't run, so nothing after it does either).
+      - id: fresh
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          tip=$(gh api "repos/${GITHUB_REPOSITORY}/branches/dev" --jq .commit.sha)
+          if [ "$tip" != "$HEAD_SHA" ]; then
+            echo "::notice::$HEAD_SHA is no longer dev's tip ($tip): not deploying it to staging"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - id: plan
+        if: steps.fresh.outputs.stale != 'true'
         uses: smk762/argus-ci/.github/actions/pages-deploy@9e68932e22d7dcaba7c0536e2385d20e6abcfdc0 # v1.0.0
         with:
           step: check
