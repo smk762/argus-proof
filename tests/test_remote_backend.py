@@ -198,6 +198,17 @@ def test_disambiguated_image_ids_never_collide(tmp_path: Path) -> None:
     assert len({img.path for img in result.images}) == 3
 
 
+@pytest.mark.parametrize(
+    "data", [b"\xff\xd8\xff\xe0" + b"\0" * 32, b"not an image", b"\x89PNG\r\n\x1a\n"], ids=["jpeg", "junk", "truncated"]
+)
+def test_an_image_that_is_not_a_png_is_refused_not_stored_with_the_requested_size(tmp_path: Path, data: bytes) -> None:
+    # audit pack-argus-proof-a2e6039a48: it would be saved as .png, its manifest entry claiming the requested 64x64.
+    images = [{"seed": 1, "content_base64": base64.b64encode(data).decode()}]
+    with pytest.raises(BackendError, match="not a PNG"):
+        RemoteBackend("http://svc", transport=FakeTransport(images=images)).generate(_spec([1]), tmp_path / "run")
+    assert list((tmp_path / "run").iterdir()) == []
+
+
 def test_a_failed_manifest_write_emits_an_error_event(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from argus_proof.backends import base
 
@@ -217,12 +228,12 @@ def test_a_failed_image_write_removes_the_images_already_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = Path.write_bytes
-    calls = {"n": 0}
+    written: list[Path] = []
 
     def flaky(self: Path, data: bytes) -> int:
-        calls["n"] += 1
-        if calls["n"] >= 2:
+        if written:
             raise OSError("disk full")
+        written.append(self)
         return real(self, data)
 
     monkeypatch.setattr(Path, "write_bytes", flaky)
@@ -234,8 +245,11 @@ def test_a_failed_image_write_removes_the_images_already_written(
         RemoteBackend("http://svc", transport=FakeTransport(manifest=manifest, images=images)).generate(
             _spec([1, 2]), tmp_path / "run", events.append
         )
-    assert list((tmp_path / "run").glob("*.png")) == []
-    assert not (tmp_path / "run" / "manifest.json").exists()
+    # The first image really was written before the second failed, so the cleanup had something to remove
+    # (audit pack-argus-proof-496dddce26): and it left nothing at all behind, not merely no *.png.
+    assert len(written) == 1 and written[0].suffix == ".png"
+    assert not written[0].exists()
+    assert list((tmp_path / "run").iterdir()) == []
     assert events[-1].type == "error"
 
 

@@ -187,7 +187,11 @@ class RemoteBackend:
             seen.add(image_id)
 
             path = out_dir / f"{image_id}.png"
-            dims = read_dimensions(data) or (spec.sampling.width, spec.sampling.height)
+            # It is saved as .png and its manifest entry records the size it really has, so it must be a PNG with a
+            # readable size: never the requested size standing in for a JPEG or a corrupt reply.
+            dims = read_dimensions(data)
+            if dims is None:
+                raise BackendError(f"remote image {index} (seed {seed}) is not a PNG")
             image = GeneratedImage(
                 image_id=image_id, run_id=spec.run_id, seed=seed, path=str(path), width=dims[0], height=dims[1]
             )
