@@ -52,15 +52,16 @@ export function opsecHits(text, denylist = []) {
   for (const [kind, pattern] of PATTERNS) {
     for (const found of text.matchAll(pattern)) hits.push({ kind, match: found[0], line: lineOf(found.index) });
   }
-  const lower = text.toLowerCase();
+  // Lowercased line by line: lowercasing can change a string's length (U+0130 becomes two code units), so an index
+  // into text.toLowerCase() is not an index into text, and the line it maps to drifts. A term never spans lines.
+  const lines = text.split("\n").map((line) => line.toLowerCase());
   for (const term of denylist) {
-    let from = 0;
-    for (;;) {
-      const index = lower.indexOf(term.toLowerCase(), from);
-      if (index < 0) break;
-      hits.push({ kind: "denylisted term", match: "(withheld)", line: lineOf(index) });
-      from = index + term.length;
-    }
+    const needle = term.toLowerCase();
+    lines.forEach((line, i) => {
+      for (let index = line.indexOf(needle); index >= 0; index = line.indexOf(needle, index + needle.length)) {
+        hits.push({ kind: "denylisted term", match: "(withheld)", line: i + 1 });
+      }
+    });
   }
   return hits.sort((a, b) => a.line - b.line);
 }
