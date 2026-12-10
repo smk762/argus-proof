@@ -231,9 +231,10 @@ jobs:
             ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       # No GPU in CI: this proves every package-backed scorer imports and reports
-      # available (the #98 failure mode), not that it runs on CUDA.
+      # available (the #98 failure mode), not that it runs on CUDA. The image
+      # carries no source tree, so the script comes from this checkout on stdin.
       - name: Smoke test score image
-        run: docker run --rm argus-proof:score-smoke python scripts/check_scorers.py
+        run: docker run --rm -i argus-proof:score-smoke python - < scripts/check_scorers.py
       - name: Push score image
         run: echo "${{ steps.meta.outputs.tags }}" | xargs -rn1 docker push
 
