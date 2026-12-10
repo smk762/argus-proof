@@ -66,7 +66,7 @@ except ImportError as exc:  # pragma: no cover
 
 from argus_cortex.fs import PathRefused, safe_name
 from argus_cortex.gpu import aregistered
-from argus_cortex.server import WriteGuard, constant_refuse, env_flag
+from argus_cortex.server import WriteGuard, constant_refuse, cross_site_refuse, env_flag
 from argus_cortex.service import install_health
 from argus_cortex.taxonomy import TargetCategory
 from pydantic import BaseModel, Discriminator, Field, Tag, field_validator, model_validator
@@ -122,6 +122,9 @@ ENV_DEVMODE = "ARGUS_PROOF_DEVMODE"
 # CORS origins to allow besides the localhost studio frontend, comma-separated (lens, curator and forge spell theirs
 # <PEER>_CORS_ORIGINS too).
 ENV_CORS_ORIGINS = "PROOF_CORS_ORIGINS"
+# DNS names this server is reached by whose same-host browser writes are trusted, comma-separated (curator's
+# CURATOR_TRUSTED_HOSTS). An IP literal or localhost needs no entry.
+ENV_TRUSTED_HOSTS = "PROOF_TRUSTED_HOSTS"
 # Browser origins a bare --cors allows: the argus-studio dev frontend.
 _LOCALHOST_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
@@ -290,12 +293,18 @@ def create_app(
     read_only: bool | None = None,
     devmode: bool | None = None,
     cors_allow_any: bool = False,
+    trusted_hosts: list[str] | None = None,
 ) -> FastAPI:
     """Create the proof FastAPI application.
 
     CORS: *cors* allows the localhost argus-studio frontend, *cors_origins* names more origins (omitted, it falls
     back to ``$PROOF_CORS_ORIGINS``, comma-separated), and *cors_allow_any* (or a literal ``"*"`` among the origins)
     lets any origin read, without credentials. Naming an origin or allowing any turns CORS on.
+
+    Writes from a browser are gated on ``Origin`` whatever the CORS setting (argus-cortex ``cross_site_refuse``):
+    none (curl, the CLI, a server) or a named / localhost CORS origin passes, and so does a page served from this
+    same host when that host is an IP literal, ``localhost`` or in *trusted_hosts* (omitted, ``$PROOF_TRUSTED_HOSTS``).
+    Any other origin's write is a 403, ``--cors-any`` included: it opens reads only.
 
     ``reports_dir`` / ``runs_dir`` / ``exports_dir`` override where reports,
     generated runs, and curator exports live; omitted they fall back to
@@ -354,14 +363,28 @@ def create_app(
     raw_origins = cors_origins if cors_origins is not None else os.environ.get(ENV_CORS_ORIGINS, "").split(",")
     origins = list(dict.fromkeys(o.strip().rstrip("/") for o in raw_origins if o.strip()))
     wildcard = cors_allow_any or "*" in origins
-    if cors or origins or wildcard:
+    cors_on = cors or bool(origins) or wildcard
+    named = list(dict.fromkeys([*_LOCALHOST_ORIGINS, *(o for o in origins if o != "*")]))
+
+    if not read_only:
+        # CORS is not a write boundary: a form POST is CORS-safelisted, so a browser sends it with no preflight and
+        # any page the user visits can drive POST /run/stream (GPU time) or a devmode /purge; the same-origin policy
+        # only hides the reply. So every unsafe method is gated on Origin. The origins CORS names are trusted (none
+        # under a bare wildcard: --cors-any opens reads only); a page this host serves is trusted when the host is an
+        # IP literal, localhost or a PROOF_TRUSTED_HOSTS name. Registered before CORS, which stays outermost so a
+        # refused write still carries its CORS headers.
+        if trusted_hosts is None:
+            trusted_hosts = [h.strip() for h in os.environ.get(ENV_TRUSTED_HOSTS, "").split(",") if h.strip()]
+        trusted_origins = named if cors_on else []
+        app.add_middleware(WriteGuard, refuse=cross_site_refuse(trusted_origins, trusted_hosts))
+
+    if cors_on:
         from fastapi.middleware.cors import CORSMiddleware
 
         # A bare --cors allows the localhost studio frontend, not every origin (audit pack-argus-proof-58a4a18931):
         # any site a user visits must not be able to read proof's API from their browser. Any origin is an explicit
         # opt-in (--cors-any, a public read-only demo), and never with credentials: with a wildcard Starlette
         # reflects any Origin, so every site could drive the mutating routes (a devmode /purge included).
-        named = list(dict.fromkeys([*_LOCALHOST_ORIGINS, *(o for o in origins if o != "*")]))
         app.add_middleware(
             CORSMiddleware,
             # nosemgrep: python.fastapi.security.wildcard-cors.wildcard-cors - only on the --cors-any opt-in, credential-less
