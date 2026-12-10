@@ -24,10 +24,15 @@ permissions:
 jobs:
   deploy:
     # A pull request's CI run never deploys: only a push to this repo's dev, so the head_sha checked out below (with
-    # the deploy secrets in scope) is a commit someone with write access put there, never a fork's code.
+    # the deploy secrets in scope) is a commit someone with write access put there, never a fork's code. A manual
+    # dispatch deploys only dev or a v* release tag, never another branch's unreviewed code
+    # (audit pack-argus-proof-46095b1d0c, pack-argus-proof-375f4b35eb).
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
