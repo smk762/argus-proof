@@ -741,7 +741,13 @@ def schema(
 def serve(
     port: int = Option(8104, "--port", "-p", help="Port to listen on"),
     host: str = Option("0.0.0.0", "--host", help="Host to bind to"),
-    cors: bool = Option(False, "--cors", help="Enable CORS (allow all origins)"),
+    cors: bool = Option(False, "--cors", help="Enable CORS for the localhost studio frontend (:3000)"),
+    cors_origin: list[str] = Option(
+        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or PROOF_CORS_ORIGINS)"
+    ),
+    cors_any: bool = Option(
+        False, "--cors-any", help="Allow ANY origin to read, credential-less (public demos only; implies CORS)"
+    ),
     read_only: bool | None = Option(
         None,
         "--read-only/--no-read-only",
@@ -763,7 +769,9 @@ def serve(
     from argus_proof.server import create_app
 
     structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.INFO))
-    application = create_app(cors=cors, read_only=read_only, devmode=devmode)
+    application = create_app(
+        cors=cors, cors_origins=cors_origin or None, cors_allow_any=cors_any, read_only=read_only, devmode=devmode
+    )
     uvicorn.run(application, host=host, port=port)
 
 
