@@ -147,7 +147,7 @@ def test_read_only_unrecognised_env_resolves_off(monkeypatch, tmp_path) -> None:
 def test_read_only_403_keeps_cors_headers(tmp_path) -> None:  # noqa: ANN001
     """Cross-origin studio -> demo host: the refused write still carries CORS
     headers (guard sits inside CORS), and preflight OPTIONS is not blocked."""
-    app = TestClient(create_app(reports_dir=str(tmp_path), read_only=True, cors=True))
+    app = TestClient(create_app(reports_dir=str(tmp_path), read_only=True, cors_allow_any=True))
     origin = "http://studio.local"
     refused = app.post("/run/stream", json={}, headers={"Origin": origin})
     assert refused.status_code == 403
@@ -158,13 +158,37 @@ def test_read_only_403_keeps_cors_headers(tmp_path) -> None:  # noqa: ANN001
 
 def test_cors_header(client: TestClient) -> None:
     resp = client.get("/health", headers={"Origin": "http://localhost:3000"})
-    # A wildcard never comes with credentials, so the origin isn't reflected.
+    assert resp.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_a_bare_cors_flag_does_not_let_any_site_read(client: TestClient) -> None:
+    """--cors means the localhost studio frontend, not every origin (audit pack-argus-proof-58a4a18931)."""
+    resp = client.get("/health", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in resp.headers
+    preflight = client.options(
+        "/run/stream", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}
+    )
+    assert preflight.headers.get("access-control-allow-origin") not in ("*", "https://evil.example")
+
+
+def test_cors_origins_come_from_the_environment(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setenv("PROOF_CORS_ORIGINS", "http://studio.local/, https://proof.example")
+    app = TestClient(create_app(reports_dir=str(tmp_path)))
+    for origin in ("http://studio.local", "https://proof.example", "http://localhost:3000"):
+        assert app.get("/health", headers={"Origin": origin}).headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-origin" not in app.get("/health", headers={"Origin": "https://evil.example"}).headers
+
+
+def test_any_origin_is_an_opt_in_without_credentials(tmp_path) -> None:  # noqa: ANN001
+    resp = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True)).get(
+        "/health", headers={"Origin": "https://anyone.example"}
+    )
     assert resp.headers["access-control-allow-origin"] == "*"
     assert "access-control-allow-credentials" not in resp.headers
 
 
 def test_wildcard_cors_does_not_let_any_site_send_credentialed_writes(tmp_path) -> None:  # noqa: ANN001
-    app = TestClient(create_app(reports_dir=str(tmp_path), cors=True, devmode=True))
+    app = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True, devmode=True))
     headers = {"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}
     preflight = app.options("/purge", headers=headers)
     assert preflight.headers.get("access-control-allow-credentials") != "true"

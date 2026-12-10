@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `serve --cors` allows the localhost argus-studio frontend (`:3000`), not every origin. Name more origins with
+  `--cors-origin` (repeatable) or `PROOF_CORS_ORIGINS`; `--cors-any` keeps the credential-less wildcard for a public
+  read-only demo. A host that relied on `--cors` allowing any origin needs one of those now.
+
 ### Added
 
 - `RunManifest.proof_release` and `SpeechRunManifest.proof_release`: the argus-proof release that ran the run, beside

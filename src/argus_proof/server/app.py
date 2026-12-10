@@ -119,6 +119,12 @@ ENV_READ_ONLY = "ARGUS_PROOF_READ_ONLY"
 # default — reports are the evaluation record. Compose sets it from DEVMODE.
 ENV_DEVMODE = "ARGUS_PROOF_DEVMODE"
 
+# CORS origins to allow besides the localhost studio frontend, comma-separated (lens, curator and forge spell theirs
+# <PEER>_CORS_ORIGINS too).
+ENV_CORS_ORIGINS = "PROOF_CORS_ORIGINS"
+# Browser origins a bare --cors allows: the argus-studio dev frontend.
+_LOCALHOST_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
 # The body a /purge request must carry (same as argus-darkroom's).
 _PURGE_CONFIRM = {"confirm": "purge"}
 
@@ -283,8 +289,13 @@ def create_app(
     exports_dir: str | None = None,
     read_only: bool | None = None,
     devmode: bool | None = None,
+    cors_allow_any: bool = False,
 ) -> FastAPI:
     """Create the proof FastAPI application.
+
+    CORS: *cors* allows the localhost argus-studio frontend, *cors_origins* names more origins (omitted, it falls
+    back to ``$PROOF_CORS_ORIGINS``, comma-separated), and *cors_allow_any* (or a literal ``"*"`` among the origins)
+    lets any origin read, without credentials. Naming an origin or allowing any turns CORS on.
 
     ``reports_dir`` / ``runs_dir`` / ``exports_dir`` override where reports,
     generated runs, and curator exports live; omitted they fall back to
@@ -340,16 +351,22 @@ def create_app(
         # cross-origin 403 still carries its CORS headers.
         app.add_middleware(WriteGuard, refuse=constant_refuse(_READ_ONLY_REFUSAL))
 
-    if cors:
+    raw_origins = cors_origins if cors_origins is not None else os.environ.get(ENV_CORS_ORIGINS, "").split(",")
+    origins = list(dict.fromkeys(o.strip().rstrip("/") for o in raw_origins if o.strip()))
+    wildcard = cors_allow_any or "*" in origins
+    if cors or origins or wildcard:
         from fastapi.middleware.cors import CORSMiddleware
 
-        # Credentials only with an explicit origin list: with a wildcard Starlette
-        # reflects any Origin, so every site a user visits could drive the
-        # mutating routes (a devmode /purge included) with their credentials.
+        # A bare --cors allows the localhost studio frontend, not every origin (audit pack-argus-proof-58a4a18931):
+        # any site a user visits must not be able to read proof's API from their browser. Any origin is an explicit
+        # opt-in (--cors-any, a public read-only demo), and never with credentials: with a wildcard Starlette
+        # reflects any Origin, so every site could drive the mutating routes (a devmode /purge included).
+        named = list(dict.fromkeys([*_LOCALHOST_ORIGINS, *(o for o in origins if o != "*")]))
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=cors_origins or ["*"],
-            allow_credentials=bool(cors_origins),
+            # nosemgrep: python.fastapi.security.wildcard-cors.wildcard-cors - only on the --cors-any opt-in, credential-less
+            allow_origins=["*"] if wildcard else named,
+            allow_credentials=not wildcard,
             allow_methods=["*"],
             allow_headers=["*"],
         )
