@@ -251,6 +251,7 @@ SCHEMA_DIGESTS = {
     "1.16": "74377deb05c2a49b99fcd683201da29c5fe7da8a77a0ee3e154cbb746fb0cf99",
     "1.17": "a5fd6ca9c6d181f67810937ed6c66d5d9d31e84a6a139dbf888b6d7ba05d3ea6",
     "1.18": "2681beceb1f206d0869094e78ce93206bceb46055c6d0c1c143f8144af93384e",
+    "1.19": "f2d4accfbecfcc5bcffef125370f37e1a5e68f9ca402a596eca920fd8d08d63b",
 }
 
 
