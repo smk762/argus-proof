@@ -9,10 +9,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/check-static.mjs", import.meta.url));
-const CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'"/>';
+const POLICY = "default-src 'self'; script-src 'self' 'sha256-AAAA'";
+const CSP = `<meta http-equiv="Content-Security-Policy" content="${POLICY}"/>`;
 
 /** Runs the check over a minimal export (one page holding *body*, _headers, an empty tape) plus *extra* files. */
-function check(body = "", extra: Record<string, string> = {}): { ok: boolean; output: string } {
+function check(body = "", extra: Record<string, string | Buffer> = {}): { ok: boolean; output: string } {
   const out = mkdtempSync(join(tmpdir(), "proof-export-"));
   const files: Record<string, string> = {
     "index.html": `<html><head>${CSP}</head><body>${body}</body></html>`,
@@ -27,6 +28,7 @@ function check(body = "", extra: Record<string, string> = {}): { ok: boolean; ou
   const run = spawnSync(process.execPath, [SCRIPT, out], {
     env: { ...process.env, OPSEC_DENYLIST: "", OPSEC_NO_DENYLIST: "1" },
     encoding: "utf8",
+    timeout: 15_000,
   });
   return { ok: run.status === 0, output: run.stdout + run.stderr };
 }
@@ -161,19 +163,70 @@ describe("check-static", () => {
   });
 
   it.each([
-    ["mid-message", "_next/static/chunks/page.js", 'throw Error("failed to open /data/runs/x.safetensors")'],
-    ["in a single-quoted string", "_next/static/chunks/page.js", "const m='/models/foo';"],
-    ["in a template literal", "_next/static/chunks/page.js", "const m=`/srv/proof/${id}`;"],
-    ["after file://", "index.txt", "0:file:///mnt/runs/a.png"],
-  ])("refuses a container path %s", (_, name, text) => {
-    // audit pack-argus-proof-191458face
+    ["only in a comment", `<html><head><!-- ${CSP} --></head><body></body></html>`],
+    ["only in the body", `<html><head></head><body>${CSP}</body></html>`],
+    ["as text, not a tag", '<html><head><title>http-equiv="Content-Security-Policy"</title></head><body></body></html>'],
+    ["without a hashed script-src", `<html><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'"/></head></html>`],
+  ])("refuses a page whose CSP <meta> is %s", (_, page) => {
+    const { ok, output } = check("", { "other.html": page });
+    expect(ok).toBe(false);
+    expect(output).toContain("other.html has no CSP <meta>");
+  });
+
+  it("reads a CSP <meta> whatever its quoting or case", () => {
+    const page = `<html><head><META HTTP-EQUIV='content-security-policy' content="${POLICY}"></head></html>`;
+    expect(check("", { "other.html": page })).toMatchObject({ ok: true });
+    const unquoted = `<html><head><meta http-equiv=Content-Security-Policy content="${POLICY}"></head></html>`;
+    expect(check("", { "other.html": unquoted })).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ["an image-set() string", 'body{background-image:image-set("https://cdn.example/a.webp" 1x)}'],
+    ["a -webkit-image-set() string", "body{background-image:-webkit-image-set('//cdn.example/a.webp' 1x)}"],
+    ["a src() string", '@font-face{font-family:x;src:src("https://cdn.example/a.woff2")}'],
+  ])("refuses a stylesheet that loads from another origin through %s", (_, css) => {
+    const { ok, output } = check("", { "_next/static/css/app.css": css });
+    expect(ok).toBe(false);
+    expect(output).toContain("app.css loads from another origin");
+  });
+
+  it("passes CSS strings that are not foreign URLs", () => {
+    const css = 'a::before{content:"→ / x"}b{font-family:"Inter"}c{background-image:image-set("/a.webp" 1x)}';
+    expect(check("", { "a.css": css })).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ["a single-quoted JS string", "_next/static/chunks/a.js", "const p='/models/sdxl.safetensors';"],
+    ["a template literal", "_next/static/chunks/b.js", "const p=`/data/runs/${id}`;"],
+    ["the middle of a message", "data.json", '{"error":"failed to open /data/runs/x.png"}'],
+    ["a file:// URL", "index.txt", "0:file:///mnt/runs/a.png"],
+  ])("refuses a container path in %s", (_, name, text) => {
     const { ok, output } = check("", { [name]: text });
     expect(ok).toBe(false);
     expect(output).toContain(`${name} carries a container path`);
   });
 
-  it("passes a container root that is only part of a longer path or a URL's path", () => {
-    const js = 'fetch("/api/models/list");const u="https://example.com/data/a";const r="./data/x";';
-    expect(check("", { "_next/static/chunks/page.js": js })).toMatchObject({ ok: true });
+  it("passes a URL whose path happens to start with a container root", () => {
+    expect(check("", { "data.json": '{"u":"https://example.org/data/x","v":"/api/models/"}' })).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ["an extensionless file", "_redirects", "/old /home/someone/x 301"],
+    ["a .csv", "export.csv", "seed,host\n1,192.168.1.20"],
+    ["a .ts", "src.ts", 'const p = "/home/someone/proof";'],
+    ["a .htm page", "old.htm", "<p>someone@example.com</p>"],
+  ])("scans %s, whatever its extension", (_, name, text) => {
+    const { ok, output } = check("", { [name]: text });
+    expect(ok).toBe(false);
+    expect(output).toContain(name);
+  });
+
+  it("skips a file with a NUL byte as binary", () => {
+    expect(check("", { "blob.bin": Buffer.from("\0/home/someone/x") })).toMatchObject({ ok: true });
+  });
+
+  it("finishes on an unterminated tag full of quotes", { timeout: 30_000 }, () => {
+    const page = `<html><head>${CSP}</head><body><x${' "a"'.repeat(40)}`;
+    expect(check("", { "other.html": page })).toMatchObject({ ok: true });
   });
 });

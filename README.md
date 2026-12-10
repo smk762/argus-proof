@@ -87,6 +87,8 @@ argus-proof schema [--output PATH] [--check]
 
 ```bash
 argus-proof serve --port 8104 --cors   # peer to lens :8100, curator :8101, quarry :8102, forge :8103
+argus-proof serve --cors-origin https://studio.example   # + a named origin (or PROOF_CORS_ORIGINS, comma-separated)
+PROOF_TRUSTED_HOSTS=proof.lan argus-proof serve   # a page served from http://proof.lan:8104 may write too
 argus-proof serve --read-only          # replay/demo mode: serve stored reports, 403 live eval + writes
 curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof","version":"...","read_only":false,"capabilities":["report_manifest"]}
 ```

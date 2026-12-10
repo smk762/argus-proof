@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [dev, main]
 
+# Read-only GITHUB_TOKEN for every job, the called workflows included: none of them writes to the repo.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

@@ -147,7 +147,7 @@ def test_read_only_unrecognised_env_resolves_off(monkeypatch, tmp_path) -> None:
 def test_read_only_403_keeps_cors_headers(tmp_path) -> None:  # noqa: ANN001
     """Cross-origin studio -> demo host: the refused write still carries CORS
     headers (guard sits inside CORS), and preflight OPTIONS is not blocked."""
-    app = TestClient(create_app(reports_dir=str(tmp_path), read_only=True, cors=True))
+    app = TestClient(create_app(reports_dir=str(tmp_path), read_only=True, cors_allow_any=True))
     origin = "http://studio.local"
     refused = app.post("/run/stream", json={}, headers={"Origin": origin})
     assert refused.status_code == 403
@@ -158,13 +158,37 @@ def test_read_only_403_keeps_cors_headers(tmp_path) -> None:  # noqa: ANN001
 
 def test_cors_header(client: TestClient) -> None:
     resp = client.get("/health", headers={"Origin": "http://localhost:3000"})
-    # A wildcard never comes with credentials, so the origin isn't reflected.
+    assert resp.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_a_bare_cors_flag_does_not_let_any_site_read(client: TestClient) -> None:
+    """--cors means the localhost studio frontend, not every origin (audit pack-argus-proof-58a4a18931)."""
+    resp = client.get("/health", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in resp.headers
+    preflight = client.options(
+        "/run/stream", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}
+    )
+    assert preflight.headers.get("access-control-allow-origin") not in ("*", "https://evil.example")
+
+
+def test_cors_origins_come_from_the_environment(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setenv("PROOF_CORS_ORIGINS", "http://studio.local/, https://proof.example")
+    app = TestClient(create_app(reports_dir=str(tmp_path)))
+    for origin in ("http://studio.local", "https://proof.example", "http://localhost:3000"):
+        assert app.get("/health", headers={"Origin": origin}).headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-origin" not in app.get("/health", headers={"Origin": "https://evil.example"}).headers
+
+
+def test_any_origin_is_an_opt_in_without_credentials(tmp_path) -> None:  # noqa: ANN001
+    resp = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True)).get(
+        "/health", headers={"Origin": "https://anyone.example"}
+    )
     assert resp.headers["access-control-allow-origin"] == "*"
     assert "access-control-allow-credentials" not in resp.headers
 
 
 def test_wildcard_cors_does_not_let_any_site_send_credentialed_writes(tmp_path) -> None:  # noqa: ANN001
-    app = TestClient(create_app(reports_dir=str(tmp_path), cors=True, devmode=True))
+    app = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True, devmode=True))
     headers = {"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}
     preflight = app.options("/purge", headers=headers)
     assert preflight.headers.get("access-control-allow-credentials") != "true"
@@ -177,6 +201,48 @@ def test_explicit_cors_origins_echo_with_credentials(tmp_path) -> None:  # noqa:
     assert resp.headers["access-control-allow-credentials"] == "true"
     other = app.get("/health", headers={"Origin": "https://evil.example"})
     assert "access-control-allow-origin" not in other.headers
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{}, {"cors": True}, {"cors_allow_any": True}, {"cors": True, "cors_origins": ["http://studio.local"]}],
+    ids=["no-cors", "cors", "cors-any", "named"],
+)
+def test_a_cross_site_write_is_refused_whatever_the_cors_setting(tmp_path, kwargs) -> None:  # noqa: ANN001
+    """CORS is not a write boundary: a form POST needs no preflight, so any page a user visits could start a GPU run
+    on a proof it can reach. A write from an untrusted Origin is a 403 before the route runs."""
+    app = TestClient(create_app(reports_dir=str(tmp_path), **kwargs))
+    resp = app.post("/run/stream", data={"x": "1"}, headers={"Origin": "https://evil.example"})
+    assert resp.status_code == 403
+    assert "cross-site" in resp.json()["detail"]
+
+
+def test_trusted_writes_reach_the_route(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """No Origin (curl, the CLI), a named CORS origin, localhost studio under --cors, and a page this host serves from
+    an IP literal or a PROOF_TRUSTED_HOSTS name all get past the guard (422: the empty body, not the guard)."""
+    monkeypatch.setenv("PROOF_TRUSTED_HOSTS", "proof.lan")
+    app = TestClient(create_app(reports_dir=str(tmp_path), cors=True, cors_origins=["http://studio.local"]))
+    for headers in (
+        {},
+        {"Origin": "http://studio.local"},
+        {"Origin": "http://localhost:3000"},
+        {"Origin": "http://10.0.0.5:8104", "Host": "10.0.0.5:8104"},
+        {"Origin": "http://proof.lan:8104", "Host": "proof.lan:8104"},
+    ):
+        assert app.post("/run/stream", json={}, headers=headers).status_code == 422, headers
+
+
+def test_a_same_host_page_on_an_untrusted_name_is_refused(tmp_path) -> None:  # noqa: ANN001
+    """DNS rebinding sends the attacker's name as both Origin and Host: a name must be listed to be trusted."""
+    app = TestClient(create_app(reports_dir=str(tmp_path)))
+    headers = {"Origin": "http://rebind.example:8104", "Host": "rebind.example:8104"}
+    assert app.post("/run/stream", json={}, headers=headers).status_code == 403
+
+
+def test_the_wildcard_opens_reads_not_writes(tmp_path) -> None:  # noqa: ANN001
+    app = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True))
+    assert app.get("/health", headers={"Origin": "https://anyone.example"}).status_code == 200
+    assert app.post("/run/stream", json={}, headers={"Origin": "https://anyone.example"}).status_code == 403
 
 
 def test_put_get_and_list_report(report_client: TestClient) -> None:
