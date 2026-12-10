@@ -7,15 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `serve --cors` allows the localhost argus-studio frontend (`:3000`), not every origin. Name more origins with
+  `--cors-origin` (repeatable) or `PROOF_CORS_ORIGINS`; `--cors-any` keeps the credential-less wildcard for a public
+  read-only demo. A host that relied on `--cors` allowing any origin needs one of those now.
+- A write (`POST`, `PUT`, `DELETE`, …) from a browser on an untrusted origin is a 403, whatever the CORS setting
+  (argus-cortex `cross_site_refuse`, as curator does): CORS hides only the reply, and a form POST needs no
+  preflight, so any page a user visited could start a GPU run. Trusted: no `Origin` (curl, the CLI, a server), a
+  CORS origin `--cors` allows or names, and a page served from this same host when that host is an IP literal,
+  `localhost` or listed in `PROOF_TRUSTED_HOSTS` (comma-separated DNS names). `--cors-any` opens reads only. A studio
+  on another origin that writes to proof needs that origin named with `--cors-origin` / `PROOF_CORS_ORIGINS`.
+
 ### Added
 
-- **Each scored image carries the suite's content rating** (wire 1.17, additive). The safety scorer already asks
+- **Each scored image carries the suite's content rating** (wire 1.19, additive). The safety scorer already asks
   NudeNet about every image; it now also records argus-cortex's `rate_content` of that answer, `safe`, `suggestive`
   or `explicit`, the rubric curator rates by. `ImageScores.content_rating` and `ScoredImage.content_rating` (`POST
   /score`) hold it, and `AggregateScores.content_ratings` counts the rated images per rating. `explicit` is the reading
   that already makes `safety` unsafe; `suggestive` (a covered intimate class) is one the safety number never showed.
   **It is recorded only**: no gate, acceptance check or recommendation reads it, and no score changes. `null` when
-  NudeNet did not rate the image. Needs argus-cortex 0.16.2.
+  NudeNet did not rate the image.
+- `RunManifest.proof_release` and `SpeechRunManifest.proof_release`: the argus-proof release that ran the run, beside
+  the wire `proof_version`. `scripts/demo_tape.py` reports it, requires the runs to agree on it, and falls back to the
+  installed release (saying so) only for manifests written before it. Wire `PROOF_VERSION` 1.17 (additive) (#164).
+- Echo's admin token is read from the suite-wide `ARGUS_ECHO_ADMIN_TOKEN` (environment or suite file) when
+  `PROOF_ECHO_ADMIN_TOKEN` is unset, so a host keeps one copy of echo's `ARGUS_ADMIN_TOKEN` (#170).
+- The hosted demo has a `<link rel="canonical">`, so search engines stop treating URL variants as duplicates (#166).
+- The hosted demo carries Open Graph and Twitter card tags (a 1200x630 `og.png`), so a link to it shows a preview card.
 - The hosted demo deploys itself: `.github/workflows/pages.yml` publishes every `dev` commit that passes CI and checks the live site serves that build.
 - **One suite-wide name per service URL** (argus-cortex 0.16 `peers`, argus-cortex#209). Each URL is read from
   proof's own variable, then the suite-wide one: `PROOF_NUDENET_URL` then `ARGUS_NUDENET_URL`, `PROOF_PUPPET_URL` then
@@ -32,25 +51,92 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+- **The Docker image runs as a non-root user** (`proof`, uid/gid 1000) instead of root. Its home is `/home/proof`
+  (scorer weight caches under `/home/proof/.cache`). Mounted runs, reports and cache directories must be writable by uid
+  1000: on an existing host, `sudo chown -R 1000:1000` the directories behind `ARGUS_PROOF_RUNS_DIR` and
+  `ARGUS_PROOF_REPORTS_DIR` (argus-studio: `out/proof`).
+- argus-cortex is pinned `>=0.18,<0.19` (was `>=0.16,<0.17`): 0.18's `argus_cortex.settings` reads echo's admin token
+  from the suite file (#170), and 0.16's `peers` and 0.15's broker selection below need it too.
 - **A service URL that is set but malformed is an error, not a skipped scorer.** `PROOF_NUDENET_URL=ftp://...` used to
   leave the safety scorer off without a word, and a bad `PROOF_PUPPET_URL` left pose off with a warning. A value that
   is not an absolute `http(s)` URL now raises `PeerRefused`, naming the variable and never the value:
   `argus-proof serve` refuses to start, and a CLI run stops. An unset URL behaves as before.
-- argus-cortex is pinned `>=0.16,<0.17`. `ARGUS_GPU_BROKER_FALLBACK` is gone from `.env.example` (it still works).
 
 - **`ARGUS_GPU_BROKER_URL` and `ARGUS_GPU_BROKER_TOKEN` are all the GPU broker needs** (argus-cortex 0.15,
   argus-cortex#204, argus-iris#47). The URL alone selects argus-iris; the tenant comes from `gpu-tenant.yaml`, which
   the image ships at `/app/gpu-tenant.yaml`, where cortex looks for it. `ARGUS_GPU_COORDINATOR` and
-  `ARGUS_GPU_TENANT_MANIFEST` are gone from `.env.example` and the README. An explicit `ARGUS_GPU_COORDINATOR` still
-  wins.
+  `ARGUS_GPU_TENANT_MANIFEST` are gone from `.env.example` and the README, and `ARGUS_GPU_BROKER_FALLBACK` from
+  `.env.example` (it still works). An explicit `ARGUS_GPU_COORDINATOR` still wins.
 - **`argus-proof serve` registers with iris at startup** (`argus_cortex.gpu.aregistered` in its lifespan), keeps it
   registered and signs off at shutdown, so the broker knows proof's kinds before its first lease. It never holds up
   startup; a read-only server stays off the broker. The CLI still registers with its first lease.
 
 ### Fixed
 
+- Moderation: a detector that returns a non-mapping or a non-numeric score is recorded as that detector's failure,
+  as an exception is, rather than aborting the whole pass (audit).
+- `check-static` (hosted demo) finds a recording-container path (`/data/`, `/models/`, `/srv/`, `/mnt/`) in any
+  quoting, mid-string and after `file://`, and scans the document an `<iframe srcdoc>` carries for foreign loads
+  (audit).
+- `gate`: a report with more passes than groups fails a `--min-pass-rate` check too, not only the Wilson-bound one;
+  its `pass_rate` comes from the same mismatched counts.
+- The remote backend removes the images and manifest it wrote on any failure, not only a `BackendError` (a progress
+  sink that raises mid-run, say).
+- The hosted demo's `check-static.mjs` resolves each URL as a browser does (tab/CR/LF dropped, `\` read as `/`,
+  character references decoded) instead of matching a `//` prefix, and reads a repeated attribute as its first copy.
+  It checks `src`, `href`/`xlink:href` (not on `<a>`), `srcset`/`imagesrcset`, `poster` and `background` on every tag
+  (SVG `<image>`/`<use>`/`<feImage>`, `<input type=image>`, `<frame>`), `<meta http-equiv=refresh>` targets and
+  standalone `.svg` files, and refuses any `<base>`.
+- CI: every GitHub Action in `ci.yml`, `release.yml` and `pages.yml` is pinned to a commit SHA, and the demo deploys
+  only for a push to this repository's own `dev`. A deploy in flight is never cancelled: deploys queue per environment
+  (staging, production).
+- Supply chain: Dependabot and uv wait 7 days before taking a new release (argus-cortex, the suite's own, exempt).
+- Policy moderation: a detector that returns no verdict (`None`) counts as that detector failing on the item, never as
+  safe (`{}` is the safe verdict); with no other detector covering it the item is a `ModerationError`. Each
+  `ModerationReport` carries its own detector failures, and `PolicyModerator.failures` is gone: a moderator shared by
+  the input and output sides, or by two runs, no longer holds one call's failures for the next to overwrite. Both
+  Llama Guard prompts open the assistant turn (`add_generation_prompt=True`), where the model writes its verdict.
+- The Docker image no longer carries the source tree, its `.git` history or the git binary: a build stage makes the
+  wheel, and the runtime stage installs it and copies only `gpu-tenant.yaml` to `/app`.
+- `gate --max-pose-cluster-share` (`AcceptanceThresholds.max_pose_cluster_share`) given without
+  `--min-pose-diversity` turns the pose gate on instead of being silently ignored. The field is now optional (`None` =
+  unset; the ceiling is still 0.75 when only the floor is set). Wire `PROOF_VERSION` 1.18 (additive)
+  (audit pack-argus-proof-e91a3574c7).
+- Tests that prove four earlier audit fixes fail without them, through behaviour rather than a missing name: a zTXt
+  bomb past the default inflate cap, a live cross-origin redirect that must drop the bearer token, `explore` against a
+  FiftyOne database that already holds the dataset, and a capped token grid measured by `tracemalloc` (10^6 combos
+  instead of 10^9, so a regression can't exhaust CI's memory).
+- Policy moderation (Llama Guard 3) holds a GPU lease when its model loads onto CUDA: `moderate-image` (the 11B Vision
+  checkpoint) or `moderate-text` (the 8B one), one per pass, declared in `gpu-tenant.yaml` with estimated figures. The
+  model is freed before the lease ends, and a refused lease is a `ModerationError` (#178).
+- `explore --ingest`: Ctrl-C on the App wait ingests the tags as closing the App would, and any other error on the
+  wait or during ingest keeps the dataset and prints the `--resume` retry line, so the App's tags aren't lost.
+- Policy moderation keeps each call's detector failures to that call, so overlapping calls on one moderator can't drop
+  or swap them, and an `unload()` from another thread mid-call can't leave a Llama Guard generation without its model.
+- The demo's `check-static` refuses foreign loads from `<video>`, `<audio>`, `<object>`, `<embed>` and `<track>`
+  (`poster` and `data` too), past a quoted `>` in a tag, and through CSS `url()`/`@import` in stylesheets, `<style>`
+  blocks and `style` attributes. The opsec gate flags Windows home directories (`C:\Users\x`, `C:/Users/x`, WSL).
+- The demo's `check-static` scans every text file of the export (JS chunks, RSC payloads, JSON, CSS), not only the
+  pages and the tape; it catches a cross-origin load in any `srcset` candidate or with any quoting, and allows the
+  site's canonical link in either attribute order. `csp.mjs` runs from a checkout path with a space and honours
+  `NEXT_PUBLIC_BASE_PATH`. The opsec gate flags CGNAT/Tailscale addresses and all of `fe80::/10`. The score chart keeps
+  at most five gridlines on a wide range.
+- `explore`'s retry command after a failed ingest is shell-quoted and keeps `--rater`.
+- A speech run asking for echo's stock weights loads them when `/health` doesn't say which checkpoint is selected,
+  instead of speaking with whatever another run left selected, and a clip whose `X-Echo-Checkpoint` names another
+  checkpoint than the requested one fails the run.
+- `scripts/demo_tape.py` refuses runs recorded on another proof wire than the installed proof speaks: the tape names
+  the installed release, which can't have run them.
+- The demo's opsec gate (`web/scripts/opsec.mjs`) now refuses to run without its deny-list: `make pages` and the
+  deploy fail unless `OPSEC_DENYLIST` is set. `OPSEC_NO_DENYLIST=1` skips it for a local build.
+- `explore --ingest` no longer leaves the App's `rating:`/`reject:` tags unrecoverable when the ingest fails (a
+  `ProofError`, or an unwritable path or full disk): the dataset is kept (made persistent) and the error prints the
+  command that re-ingests it. The new `--resume` reopens an existing `--name` dataset with its tags instead of
+  rebuilding it. The ingest report is written to a temp file and renamed, so a failed write no longer truncates the
+  previous one.
 - The `speak-qwen` lease asks for 5800 MiB (was 5200): Qwen3-TTS 0.6B with Base and CustomVoice loaded peaked at 5692 MiB
-  speaking 27 s cloned utterances on dragon's RTX 4060 (5178 was a short utterance), and keeps that reserved while loaded.
+  speaking 27 s cloned utterances on an 8 GB RTX 4060 (5178 was a short utterance), and keeps that reserved while loaded.
 - `score --require-scorers identity` (or `likeness`) exits 2 when the run's inputs leave that metric empty: no reference
   images, or for identity a `--target-category` other than `identity`. It used to pass.
 - A speech run no longer loads echo's stock weights afterwards when `/health` did not report which checkpoint was
@@ -70,7 +156,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The `speak-qwen` lease asks for 5200 MiB (was 4800): Qwen3-TTS speaks clones only with its Base model loaded beside
-  CustomVoice, measured at 5178 MiB peak on the 0.6B models (echo#6). Checked against dragon's echo Qwen 0.3.0: a clone
+  CustomVoice, measured at 5178 MiB peak on the 0.6B models (echo#6). Checked against a real argus-echo Qwen 0.3.0: a clone
   is spoken on `base`, the slot fingerprint recomputes, and the same seed gives byte-identical audio.
 
 ## [0.7.1] - 2026-11-22
@@ -80,7 +166,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Speech runs work against a real argus-echo 0.2.0 engine. Two assumptions only the fake echo shared broke every run:
   echo's `/health` names its engines `xtts-v2` and `qwen-tts` (proof expected `xtts` / `qwen`), and a clone is spoken by
   the `voice_clone_id` `/clone-voice` answers with (`voice_clones/<id>/prompt.pt`), not by its bare `companion_id`.
-  Checked against dragon's XTTS 0.2.0: the weights fingerprint recomputes from `/health`, the same seed gives
+  Checked against a real argus-echo XTTS 0.2.0: the weights fingerprint recomputes from `/health`, the same seed gives
   byte-identical audio, another seed differs, and the clone is deleted.
 
 ## [0.7.0] - 2026-11-22
@@ -315,7 +401,7 @@ identity references that are copies of training images are refused; and argus-co
   would load without a SHA256 in the manifest. A user template with a hard-coded file needs a slot.
 - The `diffusers` and `a1111` backends refuse `text_encoders`, as they refuse `guidance`.
 - **The suggested NudeNet server is the suite's shared 640m** (#80): argus-retina's
-  `ghcr.io/smk762/argus-retina-nudenet` on morpheus :8130, in `.env.example`, the README and the
+  `ghcr.io/smk762/argus-retina-nudenet` (run as a shared server), in `.env.example`, the README and the
   safety scorer's docstring, in place of the upstream 320n image.
 - **argus-cortex `>=0.7,<0.8`**, with the `[remote,yaml]` extras for the broker client and
   tenant-manifest loading (was `>=0.4,<0.5`).
@@ -466,7 +552,11 @@ First release: the MVP evaluation pipeline for trained LoRAs.
   `/run/stream`, report/HITL/refine endpoints, and model and export listings.
 - Container image `ghcr.io/smk762/argus-proof`.
 
-[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/smk762/argus-proof/compare/v0.7.1...v0.8.0
+[0.7.1]: https://github.com/smk762/argus-proof/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/smk762/argus-proof/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/smk762/argus-proof/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/smk762/argus-proof/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/smk762/argus-proof/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/smk762/argus-proof/compare/v0.4.0...v0.5.0

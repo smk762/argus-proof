@@ -230,7 +230,7 @@ def test_the_error_frame_is_a_stream_frame(tmp_path, monkeypatch) -> None:  # no
     assert RunStreamFrame.model_validate(frames[-1]).root.message == "no backend"
 
 
-# --- a wire change bumps PROOF_VERSION (CLAUDE.md must-never, #81) ------------------------------------------------
+# --- a wire change bumps PROOF_VERSION (INVARIANTS.md, #81) --------------------------------------------------------
 
 # The wire schema's shape, descriptions stripped (prose may change freely), per PROOF_VERSION. When this test fails
 # you changed the wire: bump PROOF_VERSION in models.py (minor for an additive change, major for a breaking one),
@@ -249,7 +249,9 @@ SCHEMA_DIGESTS = {
     "1.14": "5748f8c6bb8d258bbec99ab4f7c753a8c7b500b654824b8868998c7ad01cc125",
     "1.15": "e59b46dba545ca052debdfe7552c0e247290587e4ff2246fbf462475f1488371",
     "1.16": "74377deb05c2a49b99fcd683201da29c5fe7da8a77a0ee3e154cbb746fb0cf99",
-    "1.17": "671f63341ad2f92089f679db1e7df4d658348feceb83b5878f965cb9090bea1e",
+    "1.17": "a5fd6ca9c6d181f67810937ed6c66d5d9d31e84a6a139dbf888b6d7ba05d3ea6",
+    "1.18": "2681beceb1f206d0869094e78ce93206bceb46055c6d0c1c143f8144af93384e",
+    "1.19": "f2d4accfbecfcc5bcffef125370f37e1a5e68f9ca402a596eca920fd8d08d63b",
 }
 
 

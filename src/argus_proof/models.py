@@ -91,7 +91,13 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 #      "generated"; its clips and manifest are written, nothing is scored yet).
 # 1.16: additive — EchoImage.runtime: the library versions echo's /health reports
 #      (echo 0.3.0+), so a speech run records the stack that spoke it.
-# 1.17: additive — the suite's content rating (argus-cortex's rate_content: safe,
+# 1.17: additive — RunManifest.proof_release and SpeechRunManifest.proof_release: the argus-proof release that
+#      ran the run (proof_version is the wire, not the release), so the demo tape names the release that ran
+#      rather than the one installed when the tape is built (#164). None in manifests written before 1.17.
+# 1.18: additive — AcceptanceThresholds.max_pose_cluster_share is optional (None = unset). Set on its own it turns
+#      the pose gate on (it used to be ignored without min_pose_diversity); unset with min_pose_diversity set, the
+#      ceiling is DEFAULT_MAX_POSE_CLUSTER_SHARE (0.75), as before.
+# 1.19: additive — the suite's content rating (argus-cortex's rate_content: safe,
 #      suggestive, explicit), recorded beside the safety metric and never gated on:
 #      ImageScores.content_rating, ScoredImage.content_rating, and
 #      AggregateScores.content_ratings, the count of rated images per rating.
@@ -99,7 +105,7 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 # MetricScores field. Such a key never matched a score, so its weight or gate
 # silently never applied; a payload that used one now fails validation instead.
 # Treated as a bug fix, not a wire break, so no major bump.
-PROOF_VERSION = "1.17"
+PROOF_VERSION = "1.19"
 
 # Majors of the proof contract this build understands. Refuse anything else up
 # front rather than deserialize it into the wrong shape.
@@ -232,6 +238,9 @@ class RunManifest(_Versioned):
     source_manifest_version: str | None = None
     training_run_id: str | None = None
     created_at: str | None = None
+    # The argus-proof release that ran this (``argus_proof.__version__``); ``proof_version`` is the wire. None in a
+    # manifest written before wire 1.17, or by a remote engine that doesn't stamp it.
+    proof_release: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -968,6 +977,10 @@ class ScoreResult(_Versioned):
 # ---------------------------------------------------------------------------
 
 
+# The pose-collapse ceiling when the pose gate is on and no max_pose_cluster_share is given.
+DEFAULT_MAX_POSE_CLUSTER_SHARE = 0.75
+
+
 class AcceptanceThresholds(BaseModel):
     """Declared thresholds a run must clear to be accepted (the CI gate, #12).
 
@@ -993,8 +1006,9 @@ class AcceptanceThresholds(BaseModel):
     # The pose-collapse gate (#122), off by default: its thresholds are calibrated on
     # synthetic poses only. When on, a run whose pose block isn't measurable fails it.
     min_pose_diversity: float | None = Field(default=None, ge=0.0, le=1.0)
-    # Applies only with min_pose_diversity set: a largest pose cluster at or above it is a collapse.
-    max_pose_cluster_share: float = Field(default=0.75, gt=0.0, le=1.0)
+    # A largest pose cluster at or above it is a collapse. Setting it turns the pose gate on too (with no diversity
+    # floor); unset, the gate uses DEFAULT_MAX_POSE_CLUSTER_SHARE when min_pose_diversity turns it on.
+    max_pose_cluster_share: float | None = Field(default=None, gt=0.0, le=1.0)
 
 
 class GateCheck(BaseModel):
@@ -1233,6 +1247,7 @@ class SpeechRunManifest(_Versioned):
     references_manifest: str | None = None
     training_run_id: str | None = None
     created_at: str | None = None
+    proof_release: str | None = None  # as RunManifest.proof_release
 
 
 # Models that make up the HTTP/CLI wire contract, in schema order. Consumers

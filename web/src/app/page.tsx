@@ -1,7 +1,13 @@
+import type { Metadata } from "next";
+
 import { EvalGrid, type GridRow } from "@/components/EvalGrid";
 import { ScoreChart } from "@/components/ScoreChart";
 import { Card, Code, Ext, Kv, Lead, SectionTitle } from "@/components/ui";
 import { baseline, fmt, RECOMMENDED, runVerdict, shortPrompt, src, tape, type Variant } from "@/lib/tape";
+
+// One URL for search engines: without it, variants such as /?utm_source=... read as duplicates (#166). On this page
+// only, so the 404 page doesn't name the home page as its canonical.
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 const { recording: rec, training: tr } = tape;
 const DOCS = (pkg: string) => `https://docs.dragonhound.dev/packages/${pkg}/`;

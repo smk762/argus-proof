@@ -37,9 +37,10 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 import structlog
+from argus_cortex import settings
 from argus_cortex.peers import PeerRefused, peer_env, peer_url
 
-from argus_proof import gpu
+from argus_proof import __version__, gpu
 from argus_proof.backends.base import (
     BackendError,
     ProgressSink,
@@ -64,7 +65,10 @@ from argus_proof.service_origin import service_origin
 logger = structlog.get_logger()
 
 ENV_ECHO_URL = "PROOF_ECHO_URL"
-ENV_ECHO_ADMIN_TOKEN = "PROOF_ECHO_ADMIN_TOKEN"
+# The names of the environment variables the admin token is read from, not a token: the value is never in code.
+ENV_ECHO_ADMIN_TOKEN = "PROOF_ECHO_ADMIN_TOKEN"  # nosec B105
+# The suite-wide copy of echo's ARGUS_ADMIN_TOKEN, so a host keeps one in its suite file (#170).
+ENV_SUITE_ECHO_ADMIN_TOKEN = "ARGUS_ECHO_ADMIN_TOKEN"  # nosec B105
 ENV_ECHO_IMAGE = "PROOF_ECHO_IMAGE"
 ENV_ECHO_TIMEOUT = "PROOF_ECHO_TIMEOUT"
 
@@ -268,7 +272,7 @@ class EchoClient:
             raise EchoError(
                 f"set {ENV_ECHO_URL} (or the suite-wide {peer_env(peer)}) to the argus-echo engine to generate speech with"
             )
-        kwargs.setdefault("admin_token", os.environ.get(ENV_ECHO_ADMIN_TOKEN, "").strip() or None)
+        kwargs.setdefault("admin_token", settings.get(ENV_ECHO_ADMIN_TOKEN) or settings.get(ENV_SUITE_ECHO_ADMIN_TOKEN))
         kwargs.setdefault("timeout", _float_env(ENV_ECHO_TIMEOUT, DEFAULT_TIMEOUT))
         try:
             return cls(url, **kwargs)
@@ -295,7 +299,9 @@ class EchoClient:
             headers["X-Argus-Priority"] = self.priority
         if admin:
             if not self.admin_token:
-                raise EchoError(f"{path} needs echo's admin token: set {ENV_ECHO_ADMIN_TOKEN}")
+                raise EchoError(
+                    f"{path} needs echo's admin token: set {ENV_ECHO_ADMIN_TOKEN} (or the suite-wide {ENV_SUITE_ECHO_ADMIN_TOKEN})"
+                )
             headers["Authorization"] = f"Bearer {self.admin_token}"
         for attempt in range(self.retries + 1):
             try:
@@ -480,7 +486,8 @@ class EchoBackend:
         voices: dict[str, str] = {}  # ref_id -> the voice_clone_id echo answered with
         loaded = False
         try:
-            if previous != spec.checkpoint:
+            # Unknown is not "already selected": load the run's checkpoint rather than speak with a leftover one.
+            if not previous_known or previous != spec.checkpoint:
                 self.client.load(spec.checkpoint)
                 loaded = True
             for ref, pinned in zip(spec.references, references, strict=True):
@@ -517,6 +524,7 @@ class EchoBackend:
 
         return SpeechRunManifest(
             run_id=spec.run_id,
+            proof_release=__version__,
             engine=f"argus-echo-{spec.engine}",
             image=EchoImage(
                 tag=self.image,
@@ -571,7 +579,7 @@ class EchoBackend:
                                 spec, pi, ref.ref_id, voices[ref.ref_id], seed, out_dir
                             )
                             if weights is None:
-                                weights = self._pin(fingerprint, headers)
+                                weights = self._pin(fingerprint, headers, spec.checkpoint)
                             elif fingerprint != weights.fingerprint:
                                 raise EchoError(
                                     f"clip {clip.item_id} was spoken by other weights ({fingerprint[:12]}…, not "
@@ -628,8 +636,11 @@ class EchoBackend:
         )
         return clip, fingerprint, headers
 
-    def _pin(self, fingerprint: str, headers: Mapping[str, str]) -> SpeechWeights:
-        """The weights behind *fingerprint*, from ``/health``'s file list, recomputed so the pin can't be wrong."""
+    def _pin(self, fingerprint: str, headers: Mapping[str, str], requested: str | None) -> SpeechWeights:
+        """The weights behind *fingerprint*, from ``/health``'s file list, recomputed so the pin can't be wrong.
+
+        The checkpoint echo names in ``X-Echo-Checkpoint`` (empty: the stock weights) must be the *requested* one.
+        """
         weights = self.client.health().get("weights") or {}
         files = weights.get("files") or []
         model = headers.get("x-echo-model")
@@ -641,9 +652,14 @@ class EchoBackend:
                 "echo's /health doesn't list the weights that spoke the first clip (its fingerprint doesn't match "
                 "the files): the checkpoint changed between the clip and the check"
             )
-        checkpoint = headers.get("x-echo-checkpoint", "")
+        checkpoint = unquote(headers.get("x-echo-checkpoint", "")) or None
+        if "x-echo-checkpoint" in headers and checkpoint != requested:
+            raise EchoError(
+                f"echo spoke the first clip with checkpoint {checkpoint or 'stock'}, not the run's "
+                f"{requested or 'stock'}"
+            )
         return SpeechWeights(
-            checkpoint=unquote(checkpoint) or None,
+            checkpoint=checkpoint,
             model=model or None,
             fingerprint=fingerprint,
             files=[ModelRef(name=name, sha256=sha) for name, sha in pairs],
@@ -653,6 +669,7 @@ class EchoBackend:
 __all__ = [
     "ECHO_ENGINE_NAMES",
     "ENV_ECHO_ADMIN_TOKEN",
+    "ENV_SUITE_ECHO_ADMIN_TOKEN",
     "ENV_ECHO_IMAGE",
     "ECHO_PEERS",
     "ENV_ECHO_URL",

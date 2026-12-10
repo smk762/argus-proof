@@ -48,7 +48,27 @@ class _SameOriginAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
         return new
 
 
-_OPENER = urllib.request.build_opener(_SameOriginAuthRedirectHandler)
+def _http_only_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
+    """build_opener's handlers minus file:, ftp: and data:, so neither a backend URL nor a redirect opens those."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.ProxyHandler(),
+        urllib.request.UnknownHandler(),
+        urllib.request.HTTPHandler(),
+        urllib.request.HTTPSHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+        *handlers,
+    ):
+        opener.add_handler(handler)
+    return opener
+
+
+_OPENER = _http_only_opener(_SameOriginAuthRedirectHandler())
+
+# The most one response may hold. A remote /generate reply carries the whole grid as base64 PNGs, so this is generous;
+# it bounds memory against a runaway or hostile server, which a timeout alone does not.
+MAX_RESPONSE_BYTES = 1 << 30
 
 
 def decode_base64_image(encoded: str, *, context: str) -> bytes:
@@ -84,18 +104,27 @@ class UrllibTransport:
         timeout: float = 30.0,
         headers: dict[str, str] | None = None,
         label: str = "HTTP",
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
     ) -> None:
         self.base = base_url.rstrip("/")
         self.timeout = timeout
         self.headers = dict(headers or {})
         self.label = label
+        self.max_response_bytes = max_response_bytes
 
     def _open(self, req: urllib.request.Request) -> bytes:
+        limit = self.max_response_bytes
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                return resp.read()
+                declared = resp.headers.get("Content-Length") if getattr(resp, "headers", None) else None
+                if declared and declared.isdigit() and int(declared) > limit:
+                    raise BackendError(f"{self.label} response from {req.full_url} is {declared} bytes, over {limit}")
+                body = resp.read(limit + 1)  # one past the cap tells a full-size body from an oversized one
         except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
             raise BackendError(f"{self.label} request to {req.full_url} failed: {exc}") from exc
+        if len(body) > limit:
+            raise BackendError(f"{self.label} response from {req.full_url} is over {limit} bytes")
+        return body
 
     def _request(
         self, path: str, *, data: bytes | None = None, method: str = "GET", content_type: str | None = None
@@ -103,14 +132,26 @@ class UrllibTransport:
         headers = dict(self.headers)
         if content_type:
             headers["Content-Type"] = content_type
-        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        url = self.base + path
+        # urlsplit lowercases the scheme; _OPENER has no file:, ftp: or data: handler either, for redirects.
+        if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+            raise BackendError(f"{self.label} URL must be http or https, not {url!r}")
+        # The path is appended as text, so one carrying '@', '//' or a ':port' could move the request (and its
+        # credential headers) to another host. It must land on the base URL's own origin.
+        if not path.startswith("/") or _origin(url) != _origin(self.base):
+            raise BackendError(f"{self.label} request path {path!r} would leave {self.base!r}")
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         return self._open(req)
 
-    def _loads(self, raw: bytes) -> dict:
+    def _loads(self, raw: bytes, *, empty_ok: bool = False) -> dict:
         # Some endpoints answer a POST with an empty 200 (ComfyUI's /queue and
-        # /interrupt); that's an empty object, not a malformed reply.
+        # /interrupt); that's an empty object, not a malformed reply. A GET always
+        # answers with a body, so an empty one (a proxy's bare 200, a truncated
+        # reply) is an error, not "no results".
         if not raw.strip():
-            return {}
+            if empty_ok:
+                return {}
+            raise BackendError(f"{self.label} returned an empty response")
         try:
             return json.loads(raw)
         except (json.JSONDecodeError, ValueError) as exc:
@@ -120,7 +161,7 @@ class UrllibTransport:
         raw = self._request(
             path, data=json.dumps(payload).encode("utf-8"), method="POST", content_type="application/json"
         )
-        return self._loads(raw)
+        return self._loads(raw, empty_ok=True)
 
     def get_json(self, path: str) -> dict:
         return self._loads(self._request(path))

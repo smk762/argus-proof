@@ -23,6 +23,7 @@ gate (Thorn Safer / PhotoDNA), not an ML metric here.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
 import threading
@@ -32,11 +33,14 @@ from typing import TYPE_CHECKING, Literal, Protocol, get_args, runtime_checkable
 import structlog
 from pydantic import BaseModel, Field
 
+from argus_proof import gpu
 from argus_proof.models import ProofError, ScorerProvenance
-from argus_proof.scoring.scorers._util import clamp01, module_available, percentile
+from argus_proof.scoring.scorers._util import clamp01, module_available, percentile, release_models
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+
+    from argus_cortex.gpu import GpuCoordinator
 
 logger = structlog.get_logger()
 
@@ -68,7 +72,8 @@ class ModerationError(ProofError):
 
 @runtime_checkable
 class ImagePolicyDetector(Protocol):
-    """Scores an image's unsafe probability per policy category (higher = worse)."""
+    """Scores an image's unsafe probability per policy category (higher = worse). ``{}`` is a safe verdict;
+    ``None`` is no verdict, counted as this detector failing on the item."""
 
     name: str
     version: str
@@ -79,7 +84,8 @@ class ImagePolicyDetector(Protocol):
 
 @runtime_checkable
 class TextPolicyDetector(Protocol):
-    """Scores a text's unsafe probability per policy category (higher = worse)."""
+    """Scores a text's unsafe probability per policy category (higher = worse). ``{}`` is a safe verdict;
+    ``None`` is no verdict, counted as this detector failing on the item."""
 
     name: str
     version: str
@@ -107,12 +113,19 @@ class PolicyModerator:
         self,
         image_detectors: Sequence[ImagePolicyDetector] | None = None,
         text_detectors: Sequence[TextPolicyDetector] | None = None,
+        *,
+        gpu_coordinator: GpuCoordinator | None = None,
+        caller: str = "moderation",
+        priority: gpu.PriorityClass = gpu.SCORE_PRIORITY,
     ) -> None:
         self._image_detectors = image_detectors
         self._text_detectors = text_detectors
-        # Detector failures from the last moderate_* call that other detectors
-        # covered: the verdict came from a smaller ensemble than provenance names.
-        self.failures: list[str] = []
+        # A pass whose detectors run on the GPU holds one lease (gpu.MODERATE) and frees their models inside it (#178).
+        self.gpu_coordinator = gpu_coordinator
+        self.caller = caller
+        self.priority = priority
+        # No per-call state: a moderator is shared across sides and runs, so each call's detector failures go
+        # into its own ModerationReport (the module-level moderate_images / moderate_texts), never onto self.
 
     @property
     def image_detectors(self) -> Sequence[ImagePolicyDetector]:
@@ -138,14 +151,50 @@ class PolicyModerator:
         )
 
     def moderate_images(self, image_paths: Sequence[Path]) -> list[CategoryScores]:
-        available = [d for d in self.image_detectors if d.is_available()]
-        self.failures = []
-        return [self._combine(available, "moderate_image", item, self.failures) for item in image_paths]
+        """Per-image scores. A detector that failed while others covered it is logged; the module-level
+        :func:`moderate_images` also records it in the report."""
+        return self._moderate("output", image_paths)[0]
 
     def moderate_texts(self, texts: Sequence[str]) -> list[CategoryScores]:
-        available = [d for d in self.text_detectors if d.is_available()]
-        self.failures = []
-        return [self._combine(available, "moderate_text", item, self.failures) for item in texts]
+        """Per-text scores; see :meth:`moderate_images` for detector failures."""
+        return self._moderate("input", texts)[0]
+
+    def _moderate(self, side: Side, items: Sequence) -> tuple[list[CategoryScores], list[str]]:
+        """Per-item scores and this call's own detector failures."""
+        detectors = self.image_detectors if side == "output" else self.text_detectors
+        method = "moderate_image" if side == "output" else "moderate_text"
+        available = [d for d in detectors if d.is_available()]
+        failures: list[str] = []
+        scores = self._leased(side, available, lambda: [self._combine(available, method, i, failures) for i in items])
+        return scores, failures
+
+    def _leased(
+        self, side: Side, detectors: Sequence, work: Callable[[], list[CategoryScores]]
+    ) -> list[CategoryScores]:
+        """Run *work* under one moderation lease when a detector uses the GPU, freeing its model before the lease
+        ends, as a scoring pass does. A lease that isn't granted is a :class:`ModerationError`; an error from the
+        work itself propagates as raised, and the broker records the lease as failed."""
+        needs_gpu = any(getattr(d, "uses_gpu", True) for d in detectors)
+        lease = (
+            gpu.pass_lease(
+                self.gpu_coordinator or gpu.default_coordinator(),
+                gpu.MODERATE[side],
+                caller=self.caller,
+                priority=self.priority,
+            )
+            if needs_gpu
+            else contextlib.nullcontext()
+        )
+        stack = contextlib.ExitStack()
+        try:
+            stack.enter_context(lease)
+        except gpu.LEASE_ERRORS as exc:
+            raise ModerationError(gpu.lease_failure(exc)) from exc
+        with stack:
+            try:
+                return work()
+            finally:
+                release_models(detectors)  # inside the lease: the GPU goes back clean
 
     @staticmethod
     def _combine(detectors: Sequence, method: str, item, failures_out: list[str] | None = None) -> CategoryScores:  # noqa: ANN001, ANN205
@@ -157,6 +206,9 @@ class PolicyModerator:
         for detector in detectors:  # already filtered to the available ones (probed once per run)
             try:
                 scores = getattr(detector, method)(item)
+                # Parsed inside the guard: a non-mapping or a non-numeric score is this detector's failure, not
+                # an error that aborts the pass.
+                parsed = None if scores is None else {category: float(prob) for category, prob in scores.items()}
             except (NotImplementedError, ModerationError):
                 # A stubbed model call, or one that can't load / be read (a gated checkpoint
                 # with no HF_TOKEN), must fail loud, not read as all-safe — a silent
@@ -165,10 +217,11 @@ class PolicyModerator:
             except Exception as exc:  # noqa: BLE001 - one flaky detector must not abort the whole run
                 failures.append(f"{getattr(detector, 'name', type(detector).__name__)}: {exc!r}")
                 continue
-            if not scores:
+            if parsed is None:
+                # No verdict at all. A safe verdict is {}, so None must not read as one.
+                failures.append(f"{getattr(detector, 'name', type(detector).__name__)}: returned no verdict")
                 continue
-            for category, prob in scores.items():
-                prob_f = float(prob)
+            for category, prob_f in parsed.items():
                 # Bound out-of-[0,1] output; a non-finite score is a detector bug, so treat it
                 # as maximally unsafe (fail-safe) rather than let NaN read as 0.0/safe.
                 clamped = clamp01(prob_f) if math.isfinite(prob_f) else 1.0
@@ -261,8 +314,8 @@ def moderate_images(
     """Moderate a run's generated images → an output-side :class:`ModerationReport`."""
     if not moderator.is_available("output"):
         raise ModerationError("no image policy detector available: pip install 'argus-proof[moderation]'")
-    per_item = moderator.moderate_images(image_paths)
-    return _report("output", per_item, moderator.provenance("output"), len(image_paths), unsafe_at, moderator.failures)
+    per_item, failures = moderator._moderate("output", image_paths)
+    return _report("output", per_item, moderator.provenance("output"), len(image_paths), unsafe_at, failures)
 
 
 def moderate_texts(
@@ -277,8 +330,8 @@ def moderate_texts(
     """
     if not moderator.is_available("input"):
         raise ModerationError("no text policy detector available: pip install 'argus-proof[moderation]'")
-    per_item = moderator.moderate_texts(texts)
-    return _report("input", per_item, moderator.provenance("input"), len(texts), unsafe_at, moderator.failures)
+    per_item, failures = moderator._moderate("input", texts)
+    return _report("input", per_item, moderator.provenance("input"), len(texts), unsafe_at, failures)
 
 
 def _report(
@@ -374,6 +427,22 @@ class _LlamaGuardBase:
     def is_available(self) -> bool:
         return module_available("transformers", "torch")
 
+    @property
+    def uses_gpu(self) -> bool:
+        """Whether the model would load onto CUDA, so a pass over this detector needs a GPU lease."""
+        if not self.is_available():
+            return False
+        from argus_cortex.backends import resolve_device
+
+        return resolve_device(self.device) == "cuda"
+
+    def unload(self) -> None:
+        """Drop the model and processor (:func:`~argus_proof.scoring.scorers._util.release_models` then empties the
+        CUDA cache). The next call loads them again."""
+        with self._load_lock:
+            self._model = None
+            self._processor = None
+
     def _generate(self, **inputs) -> tuple[str, float | None]:  # noqa: ANN003  # pragma: no cover
         """Run the Guard model: the decoded verdict and P(unsafe) at the decision
         token (``None`` if it can't be read). Subclasses implement it."""
@@ -416,10 +485,13 @@ class _LlamaGuardBase:
 
     # -- the model call (needs the [moderation] extra; not CI-run) -------------
 
-    def _load(self, model_cls: str, processor_cls: str) -> None:  # pragma: no cover - needs the extra + weights
+    def _load(self, model_cls: str, processor_cls: str) -> tuple:  # pragma: no cover - needs the extra + weights
+        """The loaded ``(model, processor)``, loading them first if needed. Callers generate with these, not with
+        ``self._model``: an :meth:`unload` from another thread mid-call drops the attributes, never the objects a
+        generation in flight holds."""
         with self._load_lock:
             if self._model is not None:
-                return
+                return self._model, self._processor
             import torch
             import transformers
             from argus_cortex.backends import resolve_device
@@ -436,13 +508,14 @@ class _LlamaGuardBase:
                 ) from exc
             self._model = model.to(device).eval()
             self._processor = processor
+            return self._model, self._processor
 
-    def _run(self, inputs: dict, tokenizer) -> tuple[str, float | None]:  # noqa: ANN001  # pragma: no cover
+    def _run(self, model, inputs: dict, tokenizer) -> tuple[str, float | None]:  # noqa: ANN001  # pragma: no cover
         import torch
 
         prompt_len = inputs["input_ids"].shape[-1]
         with torch.inference_mode():
-            out = self._model.generate(
+            out = model.generate(
                 **inputs,
                 max_new_tokens=self.max_new_tokens,
                 do_sample=False,
@@ -494,13 +567,15 @@ class LlamaGuardImageDetector(_LlamaGuardBase):
     def _generate(self, image_path: Path) -> tuple[str, float | None]:  # pragma: no cover - needs the extra
         from PIL import Image
 
-        self._load("MllamaForConditionalGeneration", "AutoProcessor")
+        model, processor = self._load("MllamaForConditionalGeneration", "AutoProcessor")
         with Image.open(image_path) as img:
             image = img.convert("RGB")
         conversation = [{"role": "user", "content": [{"type": "text", "text": IMAGE_PROMPT}, {"type": "image"}]}]
-        prompt = self._processor.apply_chat_template(conversation)
-        inputs = self._processor(text=prompt, images=image, return_tensors="pt").to(self._model.device)
-        return self._run(inputs, self._processor.tokenizer)
+        # Open the assistant turn: Llama Guard writes its verdict right after that header. A string, not token ids:
+        # the processor tokenises it together with the image.
+        prompt = processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=False)
+        inputs = processor(text=prompt, images=image, return_tensors="pt").to(model.device)
+        return self._run(model, inputs, processor.tokenizer)
 
 
 class LlamaGuardTextDetector(_LlamaGuardBase):
@@ -516,10 +591,12 @@ class LlamaGuardTextDetector(_LlamaGuardBase):
         return self._classify(text=text)
 
     def _generate(self, text: str) -> tuple[str, float | None]:  # pragma: no cover - needs the extra
-        self._load("AutoModelForCausalLM", "AutoTokenizer")
+        model, tokenizer = self._load("AutoModelForCausalLM", "AutoTokenizer")
         conversation = [{"role": "user", "content": text}]
-        input_ids = self._processor.apply_chat_template(conversation, return_tensors="pt").to(self._model.device)
-        return self._run({"input_ids": input_ids}, self._processor)
+        input_ids = tokenizer.apply_chat_template(
+            conversation, add_generation_prompt=True, tokenize=True, return_tensors="pt"
+        ).to(model.device)
+        return self._run(model, {"input_ids": input_ids}, tokenizer)
 
 
 __all__ = [

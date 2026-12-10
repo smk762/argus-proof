@@ -17,6 +17,7 @@ synthetic poses only.
 from __future__ import annotations
 
 from argus_proof.models import (
+    DEFAULT_MAX_POSE_CLUSTER_SHARE,
     AcceptanceThresholds,
     EvalReport,
     GateCheck,
@@ -66,28 +67,21 @@ def pose_collapsed(pose: PoseReport, floor: float, max_share: float) -> bool:
     )
 
 
-def _pose_checks(pose: PoseReport | None, floor: float, max_share: float) -> list[GateCheck]:
+def _pose_checks(pose: PoseReport | None, floor: float | None, max_share: float) -> list[GateCheck]:
+    """The pose gate's checks; with no diversity *floor* (only a cluster ceiling configured) the diversity check
+    is left out."""
     why = pose_unmeasurable(pose)
     if why is not None:
         return [GateCheck(name="pose_measurable", passed=False, detail=f"pose gate not measurable: {why}")]
     assert pose is not None and pose.diversity is not None and pose.largest_cluster_share is not None
     medoids = ", ".join(pose.largest_cluster_medoids[:3]) or "unknown"
-    div_ok = pose.diversity >= floor
+    div_ok = floor is None or pose.diversity >= floor
     share_ok = pose.largest_cluster_share < max_share
     checks = [
         GateCheck(
             name="pose_measurable",
             passed=True,
             detail=f"{pose.usable}/{pose.count} usable poses, comparable share {pose.comparable_share:.2f}",
-        ),
-        GateCheck(
-            name="pose_diversity",
-            passed=div_ok,
-            actual=pose.diversity,
-            threshold=floor,
-            detail=f"pose diversity {pose.diversity:.3f} {'>=' if div_ok else '<'} {floor:.3f}"
-            + ("" if div_ok else f"; the outputs collapsed toward {medoids}"),
-            code=None if div_ok else POSE_COLLAPSE,
         ),
         GateCheck(
             name="pose_largest_cluster",
@@ -99,6 +93,19 @@ def _pose_checks(pose: PoseReport | None, floor: float, max_share: float) -> lis
             code=None if share_ok else POSE_COLLAPSE,
         ),
     ]
+    if floor is not None:
+        checks.insert(
+            1,
+            GateCheck(
+                name="pose_diversity",
+                passed=div_ok,
+                actual=pose.diversity,
+                threshold=floor,
+                detail=f"pose diversity {pose.diversity:.3f} {'>=' if div_ok else '<'} {floor:.3f}"
+                + ("" if div_ok else f"; the outputs collapsed toward {medoids}"),
+                code=None if div_ok else POSE_COLLAPSE,
+            ),
+        )
     cmp = pose.comparison
     if (
         cmp is not None
@@ -161,8 +168,15 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
     # clamping would hide that and inflate the Wilson bound, so it fails instead.
     n_passed = agg.n_passed
     consistent = n_passed <= n
+    inconsistent = f"inconsistent report: {n_passed} passed > {n} groups; the pass count is on another basis"
 
-    if thresholds.min_pass_rate is not None:
+    # The pass_rate comes from the same counts, so it can't be trusted either: an inconsistent report fails
+    # whichever pass-rate check is configured.
+    if thresholds.min_pass_rate is not None and not consistent:
+        checks.append(
+            GateCheck(name="pass_rate", passed=False, threshold=thresholds.min_pass_rate, detail=inconsistent)
+        )
+    elif thresholds.min_pass_rate is not None:
         ok = agg.pass_rate >= thresholds.min_pass_rate
         checks.append(
             GateCheck(
@@ -180,7 +194,7 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
                 name="pass_rate_ci_lower",
                 passed=False,
                 threshold=thresholds.min_pass_rate_ci_lower,
-                detail=f"inconsistent report: {n_passed} passed > {n} groups; the pass count is on another basis",
+                detail=inconsistent,
             )
         )
     elif thresholds.min_pass_rate_ci_lower is not None:
@@ -223,8 +237,16 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
             )
         )
 
-    if thresholds.min_pose_diversity is not None:
-        checks.extend(_pose_checks(report.pose, thresholds.min_pose_diversity, thresholds.max_pose_cluster_share))
+    # Either pose threshold turns the pose gate on: a ceiling set on its own must not be silently ignored.
+    if thresholds.min_pose_diversity is not None or thresholds.max_pose_cluster_share is not None:
+        max_share = thresholds.max_pose_cluster_share
+        checks.extend(
+            _pose_checks(
+                report.pose,
+                thresholds.min_pose_diversity,
+                DEFAULT_MAX_POSE_CLUSTER_SHARE if max_share is None else max_share,
+            )
+        )
 
     if not checks:
         # No thresholds configured -> nothing was verified. Refuse rather than

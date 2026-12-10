@@ -14,6 +14,7 @@ import pytest
 from fakeecho import URL, FakeEcho, resolve
 from test_gpu import Recording
 
+import argus_proof
 from argus_proof import gpu
 from argus_proof.backends.base import FAILURE_NAME, MANIFEST_NAME, BackendError
 from argus_proof.backends.echo import (
@@ -137,6 +138,7 @@ def test_the_manifest_pins_the_weights_image_references_and_prompts(tmp_path: Pa
     echo = FakeEcho()
     spec = _spec(tmp_path, source_manifest="/exports/train/speech_manifest.jsonl", training_run_id="forge-7")
     m = _backend(echo).generate(spec, tmp_path / "run").manifest
+    assert m.proof_release == argus_proof.__version__  # #164
 
     assert m.weights.checkpoint == "forge/run 7"  # percent-decoded from X-Echo-Checkpoint
     tuned = echo.checkpoints["forge/run 7"]  # the run restored the stock weights afterwards
@@ -186,6 +188,51 @@ def test_an_unreported_checkpoint_is_not_restored_to_the_stock_weights(
     _backend(echo).generate(_spec(tmp_path), tmp_path / "run")
     assert [b["checkpoint"] for b in echo.bodies("/admin/load")] == ["forge/run 7"]
     assert (tmp_path / "run" / MANIFEST_NAME).is_file()
+
+
+@pytest.mark.parametrize("weights", [None, {}])
+def test_an_unreported_checkpoint_loads_the_stock_weights_a_stock_run_asks_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weights: dict | None
+) -> None:
+    # A fine-tune left selected by another run, and a /health that doesn't say so: the stock run must load stock.
+    echo = FakeEcho()
+    echo.selected = "forge/run 7"
+    health = echo.health
+    answers = iter([health() | {"weights": weights}])
+    monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
+    m = _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run").manifest
+    assert [b["checkpoint"] for b in echo.bodies("/admin/load")] == [None]
+    assert m.weights.checkpoint is None
+    assert m.weights.fingerprint == weights_fingerprint([(f["name"], f["sha256"]) for f in echo.checkpoints[None]])
+
+
+def test_clips_spoken_by_another_checkpoint_than_the_runs_fail_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /health claims the stock weights, but echo speaks with a leftover fine-tune: X-Echo-Checkpoint gives it away.
+    echo = FakeEcho()
+    echo.selected = "forge/run 7"
+    health = echo.health
+    answers = iter([health() | {"weights": {"checkpoint": None}}])
+    monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
+    with pytest.raises(EchoError, match="checkpoint forge/run 7, not the run's stock"):
+        _backend(echo).generate(_spec(tmp_path, checkpoint=None), tmp_path / "run")
+    assert echo.bodies("/admin/load") == []
+    assert (tmp_path / "run" / FAILURE_NAME).is_file()
+
+
+def test_clips_spoken_by_stock_weights_when_a_fine_tune_was_requested_fail_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """/health claims the requested checkpoint but echo speaks with another: the run fails instead of recording the
+    wrong weights as the requested run (audit pack-argus-proof-aa3e6af18e)."""
+    echo = FakeEcho()  # stock weights selected
+    health = echo.health
+    answers = iter([health() | {"weights": {"checkpoint": "forge/run 7"}}])  # a stale answer
+    monkeypatch.setattr(echo, "health", lambda: next(answers, None) or health())
+    with pytest.raises(EchoError, match="not the run's forge/run 7"):
+        _backend(echo).generate(_spec(tmp_path), tmp_path / "run")
+    assert not (tmp_path / "run" / MANIFEST_NAME).exists()
 
 
 def test_a_run_on_the_selected_checkpoint_loads_nothing(tmp_path: Path) -> None:
@@ -393,6 +440,20 @@ def test_from_env_needs_the_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PROOF_ECHO_ADMIN_TOKEN", "t")
     client = EchoClient.from_env()
     assert (client.base, client.admin_token) == (URL, "t")
+
+
+def test_from_env_reads_the_suite_wide_admin_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#170: one copy of echo's admin token in the suite file serves proof; PROOF_ECHO_ADMIN_TOKEN still wins."""
+    suite = tmp_path / "suite.env"
+    suite.write_text("ARGUS_ECHO_ADMIN_TOKEN=from-suite\n")
+    suite.chmod(0o600)  # a file others can read is ignored
+    monkeypatch.setenv("ARGUS_ENV_FILE", str(suite))
+    monkeypatch.setenv("PROOF_ECHO_URL", URL)
+    assert EchoClient.from_env().admin_token == "from-suite"
+    monkeypatch.setenv("ARGUS_ECHO_ADMIN_TOKEN", "from-env")
+    assert EchoClient.from_env().admin_token == "from-env"
+    monkeypatch.setenv("PROOF_ECHO_ADMIN_TOKEN", "own")
+    assert EchoClient.from_env().admin_token == "own"
 
 
 def test_from_env_falls_back_to_the_engines_suite_wide_url(monkeypatch: pytest.MonkeyPatch) -> None:

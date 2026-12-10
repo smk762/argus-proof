@@ -11,6 +11,7 @@ curator export and generates it through the configured backend
 from __future__ import annotations
 
 import logging
+import shlex
 import sys
 from pathlib import Path
 from typing import get_args
@@ -477,8 +478,10 @@ def gate(
         help="Turn on the pose-collapse gate: minimum run-level pose diversity (argus-puppet; suggested 0.3, "
         "calibrated on synthetic poses only). A run whose pose block isn't measurable fails it",
     ),
-    max_pose_cluster_share: float = Option(
-        0.75, help="With --min-pose-diversity: a largest pose cluster at or above this share is a collapse"
+    max_pose_cluster_share: float | None = Option(
+        None,
+        help="A largest pose cluster at or above this share is a collapse. Turns the pose gate on by itself too; "
+        "with only --min-pose-diversity the ceiling is 0.75",
     ),
 ) -> None:
     """Gate a scored EvalReport against acceptance thresholds; exit non-zero if rejected (for CI)."""
@@ -603,6 +606,11 @@ def explore(
     overwrite: bool = Option(
         False, "--overwrite", help="Replace an existing FiftyOne dataset of the same --name (its tags are lost)"
     ),
+    resume: bool = Option(
+        False,
+        "--resume",
+        help="Reopen the existing dataset --name with its tags instead of rebuilding it (e.g. to retry --ingest)",
+    ),
 ) -> None:
     """Open a scored run in FiftyOne with metrics attached, for embedding viz + tag triage."""
     from argus_proof import explore as fo_explore
@@ -611,30 +619,102 @@ def explore(
     if not fo_explore.is_available():
         typer.echo("explore needs the fiftyone extra: pip install 'argus-proof[fiftyone]'", err=True)
         raise typer.Exit(2)
+    if resume and (name is None or overwrite):
+        typer.echo("--resume needs --name and can't be combined with --overwrite", err=True)
+        raise typer.Exit(2)
 
     report = _load_report(report_json)
+    dataset = None
     try:
-        if name is not None and not overwrite and fo_explore.dataset_exists(name):
-            # FiftyOne datasets share one database and hold the App's triage tags:
-            # never delete one just because a name was reused.
-            typer.echo(f"a FiftyOne dataset named {name!r} already exists; pass --overwrite to replace it", err=True)
-            raise typer.Exit(2)
-        paths = fo_explore.image_paths_from_dir(images)
-        dataset = fo_explore.to_fiftyone_dataset(report, paths, name=name, overwrite=overwrite)
+        if resume:
+            if not fo_explore.dataset_exists(name):
+                typer.echo(f"no FiftyOne dataset named {name!r} to resume", err=True)
+                raise typer.Exit(2)
+            dataset = fo_explore.load_dataset(name)
+            typer.echo(f"dataset {dataset.name!r}: {len(dataset)} samples (resumed, tags kept)")
+        else:
+            if name is not None and not overwrite and fo_explore.dataset_exists(name):
+                # FiftyOne datasets share one database and hold the App's triage tags:
+                # never delete one just because a name was reused.
+                typer.echo(
+                    f"a FiftyOne dataset named {name!r} already exists; pass --resume to reopen it with its tags,"
+                    " or --overwrite to replace it",
+                    err=True,
+                )
+                raise typer.Exit(2)
+            paths = fo_explore.image_paths_from_dir(images)
+            dataset = fo_explore.to_fiftyone_dataset(report, paths, name=name, overwrite=overwrite)
+            typer.echo(f"dataset {dataset.name!r}: {len(dataset)} samples ({len(paths)} images found)")
 
-        typer.echo(f"dataset {dataset.name!r}: {len(dataset)} samples ({len(paths)} images found)")
         if umap:
             fo_explore.compute_visualization(dataset)
             typer.echo("computed UMAP visualisation (brain_key='proof_viz')")
-        if launch:
-            fo_explore.launch_app(dataset).wait()  # block until the App is closed
-        if ingest is not None:
-            updated = fo_explore.ingest_from_dataset(dataset, report, rater=rater)
-            ingest.write_text(updated.model_dump_json(indent=2) + "\n", encoding="utf-8")
-            typer.echo(f"ingested tags -> {ingest} (verdict: {'pass' if updated.verdict.passed else 'fail'})")
     except (OSError, ProofError) as exc:
         typer.echo(f"explore failed: {exc}", err=True)
         raise typer.Exit(2) from exc
+
+    def keep_for_retry(why: str) -> None:
+        # The App's tags exist only in the dataset now. A non-persistent one is
+        # deleted when FiftyOne's database shuts down, and rebuilding it (a re-run
+        # with --overwrite, or without --name) starts from the report's tags, so
+        # keep it and say how to fold the tags back in.
+        dataset.persistent = True
+        # Quoted, so the line pastes as-is when a path or the dataset name has a space or a shell character.
+        retry = ["argus-proof", "explore", str(report_json), "--images", str(images), "--name", dataset.name]
+        retry += ["--resume", "--no-launch", "--ingest", str(ingest)] + (["--rater", rater] if rater else [])
+        typer.echo(
+            f"{why}\nThe App's tags are kept in FiftyOne dataset {dataset.name!r}. Retry with:\n"
+            f"  {shlex.join(retry)}\nDon't pass --overwrite: it replaces the dataset and its tags are lost.",
+            err=True,
+        )
+
+    if launch:
+        try:
+            fo_explore.launch_app(dataset).wait()  # block until the App is closed
+        except KeyboardInterrupt:
+            # Ctrl-C is how a blocking FiftyOne session is usually stopped: it ends the
+            # triage, so fold the tags back in as closing the App would.
+            if ingest is None:
+                raise
+            typer.echo("App wait interrupted: ingesting the tags made so far", err=True)
+        except (OSError, ProofError) as exc:
+            if ingest is not None:
+                keep_for_retry(f"explore failed: {exc}")
+            else:
+                typer.echo(f"explore failed: {exc}", err=True)
+            raise typer.Exit(2) from exc
+        except BaseException as exc:
+            if ingest is not None:
+                keep_for_retry(f"explore failed: {exc!r}")
+            raise
+
+    if ingest is not None:
+        try:
+            updated = fo_explore.ingest_from_dataset(dataset, report, rater=rater)
+            _write_atomic(ingest, updated.model_dump_json(indent=2) + "\n")
+        except (OSError, ProofError) as exc:
+            keep_for_retry(f"ingest failed: {exc}")
+            raise typer.Exit(2) from exc
+        except BaseException as exc:  # a second Ctrl-C, or any other error, must not lose the tags either
+            keep_for_retry(f"ingest failed: {exc!r}")
+            raise
+        typer.echo(f"ingested tags -> {ingest} (verdict: {'pass' if updated.verdict.passed else 'fail'})")
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write *text* to *path* through a temp file in the same directory, so a failed write leaves the old file whole."""
+    import os
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 DEFAULT_SCHEMA_PATH = Path("schema/proof-wire.schema.json")
@@ -646,6 +726,7 @@ def schema(
     check: bool = Option(False, "--check", help="Exit non-zero if the committed schema is stale (for CI)"),
 ) -> None:
     """Emit the wire-contract JSON Schema consumers codegen against."""
+    # It writes --output itself; never redirect stdout into the schema file, which would append the status line.
     from argus_cortex.wire import sync_schema
 
     from argus_proof.models import render_wire_schema
@@ -660,7 +741,13 @@ def schema(
 def serve(
     port: int = Option(8104, "--port", "-p", help="Port to listen on"),
     host: str = Option("0.0.0.0", "--host", help="Host to bind to"),
-    cors: bool = Option(False, "--cors", help="Enable CORS (allow all origins)"),
+    cors: bool = Option(False, "--cors", help="Enable CORS for the localhost studio frontend (:3000)"),
+    cors_origin: list[str] = Option(
+        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or PROOF_CORS_ORIGINS)"
+    ),
+    cors_any: bool = Option(
+        False, "--cors-any", help="Allow ANY origin to read, credential-less (public demos only; implies CORS)"
+    ),
     read_only: bool | None = Option(
         None,
         "--read-only/--no-read-only",
@@ -682,7 +769,9 @@ def serve(
     from argus_proof.server import create_app
 
     structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.INFO))
-    application = create_app(cors=cors, read_only=read_only, devmode=devmode)
+    application = create_app(
+        cors=cors, cors_origins=cors_origin or None, cors_allow_any=cors_any, read_only=read_only, devmode=devmode
+    )
     uvicorn.run(application, host=host, port=port)
 
 

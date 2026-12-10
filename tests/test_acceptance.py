@@ -144,6 +144,15 @@ def test_more_passes_than_groups_fails_the_ci_check_instead_of_clamping() -> Non
     assert not c.passed and "inconsistent report" in c.detail
 
 
+def test_more_passes_than_groups_fails_the_plain_pass_rate_check_too() -> None:
+    # The pass_rate comes from the same mismatched counts; a gate with only min_pass_rate must not accept it.
+    r = report(n_passed=5, n_groups=4, pass_rate=1.0)
+    result = evaluate_acceptance(r, AcceptanceThresholds(min_pass_rate=0.75))
+    c = check(result, "pass_rate")
+    assert result.passed is False
+    assert not c.passed and "inconsistent report" in c.detail
+
+
 def test_likeness_floor() -> None:
     r = report(n_passed=8, n_groups=10, pass_rate=0.8, likeness=0.6)
     assert check(evaluate_acceptance(r, AcceptanceThresholds(min_likeness_mean=0.5)), "likeness_mean").passed is True
@@ -245,6 +254,20 @@ def test_low_pose_diversity_is_a_pose_collapse() -> None:
     assert (result.passed, c.passed, c.code, c.actual, c.threshold) == (False, False, "pose_collapse", 0.2, 0.3)
     assert "run-1-7" in c.detail
     assert check(result, "pose_largest_cluster").passed is True
+
+
+def test_a_pose_ceiling_set_on_its_own_is_enforced_not_ignored() -> None:
+    """max_pose_cluster_share without min_pose_diversity turns the pose gate on (audit pack-argus-proof-e91a3574c7):
+    a configured ceiling must not pass a run whose outputs all fall in one pose cluster."""
+    result = gated(pose(diversity=0.9, largest=0.95), min_pass_rate_ci_lower=0.0, max_pose_cluster_share=0.5)
+    c = check(result, "pose_largest_cluster")
+    assert (result.passed, c.passed, c.code, c.threshold) == (False, False, "pose_collapse", 0.5)
+    assert not any(ch.name == "pose_diversity" for ch in result.checks)  # no floor was configured
+
+
+def test_the_pose_ceiling_defaults_to_three_quarters_when_only_the_floor_is_set() -> None:
+    result = gated(pose(diversity=0.35, largest=0.74), min_pose_diversity=0.3)
+    assert check(result, "pose_largest_cluster").threshold == 0.75 and result.passed
 
 
 def test_a_dominant_pose_cluster_is_a_pose_collapse_even_when_diversity_clears_the_floor() -> None:

@@ -1,28 +1,26 @@
 <!-- ai-audit:agent-packs:start -->
 ## Agent coding packs (ai-code-auditor)
 
-Do not wait for a pasted brief — fetch the audit packs for `argus-proof` yourself.
+This repo gets audit packs from ai-code-auditor: findings, each with a brief and the evidence that closes it. Don't wait for a pasted brief. Before you change code here, fetch the current flow and follow it:
 
-The audit API base URL is `$AI_AUDIT_PUBLIC_BASE_URL`. The real host/IP is in the local `.env`
-(see `.env.example`, placeholder `http://<AUDIT_HOST>:8765`); read it there, don't guess.
+`curl -fsS "$AI_AUDIT_PUBLIC_BASE_URL/audit/agent-flow?repo=argus-proof"` (it needs no token)
 
-1. **Bundle (one call):** `GET $AI_AUDIT_PUBLIC_BASE_URL/audit/packs/bundle?repo=argus-proof`
-   (world model + ranked specialist packs + token-capped `briefs_markdown`;
-   optional `&token_budget=2500&q=<keyword>&limit_specialists=5`).
-   CLI equivalent: `ai-audit packs --bundle --repo argus-proof`.
-2. **Claim** the specialist pack you pick:
-   `POST $AI_AUDIT_PUBLIC_BASE_URL/audit/packs/<id>/status` `{"status":"claimed"}`
-   (send `X-API-Token: $AI_AUDIT_API_TOKEN`; the token is in your environment, set for Claude Code
-   in `~/.claude/settings.json`. If it is empty or you get a 401, ask the user; don't search env files).
-3. **Fix:** `ai-audit repair --pack-id <id>` (agent-composer repair loop; fetches the pack for you;
-   HTTP: `POST http://127.0.0.1:9150/api/repair/run` `{"pack_id":"<id>","mode":"review"}`),
-   or read `GET $AI_AUDIT_PUBLIC_BASE_URL/audit/packs/<id>` / `.../brief` and implement it yourself.
-4. **Close:** `POST $AI_AUDIT_PUBLIC_BASE_URL/audit/validate_patch` `{"repo":"argus-proof","patch":"<diff>","pack_id":"<id>"}`
-   — a passing run marks the pack `resolved`.
-
-**Search** before crawling: `GET $AI_AUDIT_PUBLIC_BASE_URL/audit/search?q=<question>&repo=argus-proof&kind=wiki`
-(wiki sections and packs with links; CLI `ai-audit search "<question>" --repo argus-proof`).
-
-World-model constraints (ownership, boundaries, scan branch `dev`) win over guesswork.
-Full flow: ai-code-auditor `AGENTS.md`.
+The base URL is `$AI_AUDIT_PUBLIC_BASE_URL`, from your environment or else the Argus suite file
+`~/.config/argus/suite.env` or `/etc/argus/suite.env` (`python -m argus_cortex.settings` says which is in use),
+not this repo's `.env`. With the `ai-audit` MCP server connected, its instructions carry the same flow. In short:
+bundle, claim, fix, `validate_patch` with a test that fails on `dev` and passes with the fix, then a PR into `dev`
+taken to a result by the house rules (`$AI_AUDIT_PUBLIC_BASE_URL/audit/house-rules`). The fetch failed, printed nothing, or you can't
+find the variable? Say so and ask the user; don't guess the steps.
 <!-- ai-audit:agent-packs:end -->
+
+## Testing
+
+```bash
+make install   # venv + editable install with the dev, server and cli extras
+make test      # uv run --no-sync pytest --tb=short -q
+make lint      # ruff check + format check
+cd web && npm ci && npm test   # the hosted demo (vitest)
+```
+
+After a `models.py` change, `argus-proof schema` regenerates `schema/proof-wire.schema.json`; CI runs
+`argus-proof schema --check`.

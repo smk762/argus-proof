@@ -256,8 +256,18 @@ def test_capped_token_combos_match_sampling_the_full_product() -> None:
 
 
 def test_a_huge_capped_token_grid_does_not_materialise_the_product() -> None:
+    import tracemalloc
+
     from argus_proof.grid import _token_combos
 
-    axes = {f"k{i}": [f"v{i}-{j}" for j in range(10)] for i in range(9)}  # 10^9 combos
-    combos = _token_combos(make_config(token_axes=axes, max_token_combos=4))
-    assert len(combos) == 4 and all(c.count(", ") == 8 for c in combos)
+    # 10^6 combos: materialising them costs tens of MB, so a regression shows in the peak without
+    # exhausting the machine (10^9 would). Sampling 4 positions must stay far below that.
+    axes = {f"k{i}": [f"v{i}-{j}" for j in range(10)] for i in range(6)}
+    tracemalloc.start()
+    try:
+        combos = _token_combos(make_config(token_axes=axes, max_token_combos=4))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(combos) == 4 and all(c.count(", ") == 5 for c in combos)
+    assert peak < 2_000_000, f"capped token grid peaked at {peak} bytes"

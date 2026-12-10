@@ -469,7 +469,7 @@ def test_an_ensemble_takes_the_most_severe_rating() -> None:
 
 
 def test_a_stored_report_without_ratings_still_reads() -> None:
-    """A 1.16 report has no content_rating: it loads, and its roll-up has no counts."""
+    """A report from before 1.19 has no content_rating: it loads, and its roll-up has no counts."""
     old = _report([0.9, 0.1]).model_dump(mode="json")
     for image in old["images"]:
         image.pop("content_rating")

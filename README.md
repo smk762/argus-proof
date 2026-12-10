@@ -7,7 +7,11 @@
 
 Post-training LoRA evaluation and optimisation: generate samples from a trained LoRA and score them against the curated dataset it was trained from.
 
-Part of the [Argus suite](https://github.com/smk762?tab=repositories&q=argus) — the stage that closes the loop after
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-argus--proof-1d5f74)](https://dragonhound.dev/packages/proof/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/proof/)
+[![Live demo](https://img.shields.io/badge/live_demo-proof.dragonhound.dev-8f6210)](https://proof.dragonhound.dev/)
+
+Part of the [Argus suite](https://dragonhound.dev/#suite) — the stage that closes the loop after
 [argus-forge](https://github.com/smk762/argus-forge) emits a training config and you train a LoRA:
 
 ```
@@ -83,6 +87,8 @@ argus-proof schema [--output PATH] [--check]
 
 ```bash
 argus-proof serve --port 8104 --cors   # peer to lens :8100, curator :8101, quarry :8102, forge :8103
+argus-proof serve --cors-origin https://studio.example   # + a named origin (or PROOF_CORS_ORIGINS, comma-separated)
+PROOF_TRUSTED_HOSTS=proof.lan argus-proof serve   # a page served from http://proof.lan:8104 may write too
 argus-proof serve --read-only          # replay/demo mode: serve stored reports, 403 live eval + writes
 curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof","version":"...","read_only":false,"capabilities":["report_manifest"]}
 ```
@@ -296,6 +302,11 @@ scorers' measured peak on an RTX 3090 (1399 MiB with the CUDA context) plus an
 estimated 1500 MiB for InsightFace on CUDA, rounded up; `gpu-tenant.yaml` has the
 breakdown.
 
+Policy moderation (`moderation.PolicyModerator`, Llama Guard 3) leases the same way when its model would load onto
+CUDA: one `moderate-image` (22000 MiB, the 11B Vision checkpoint) or `moderate-text` (17000 MiB, the 8B checkpoint)
+lease per pass, `in-process`, not preemptible, `interactive` by default, with the model freed before it ends. Those
+figures are estimates from the bf16 weights, not measurements. A refused lease is a `ModerationError`.
+
 | Variable | Value |
 |---|---|
 | `ARGUS_GPU_BROKER_URL` | `http://<GPU_HOST>:8120` |
@@ -312,7 +323,7 @@ the choice.
 
 ## Suite settings, service URLs and health
 
-Proof is on argus-cortex 0.16's shared configuration (argus-cortex#212, #209).
+Proof is on argus-cortex 0.18's shared configuration (introduced in 0.16) (argus-cortex#212, #209).
 
 **The suite file.** Values every Argus service on a host shares (the GPU broker's URL and token, `HF_TOKEN`, where the
 other services are) can live once in `~/.config/argus/suite.env` (mode 600; `python -m argus_cortex.settings --init`
@@ -374,7 +385,8 @@ plus a `SpeechRunManifest` (`manifest.json`) into the run dir.
 
 - **Where:** `PROOF_ECHO_URL` names the engine, else the suite-wide `ARGUS_XTTS_URL` or `ARGUS_TTS_URL` for the run's
   engine (only that host is called, no redirects followed);
-  `PROOF_ECHO_ADMIN_TOKEN` is echo's admin token, needed when the run's checkpoint isn't the selected one;
+  `PROOF_ECHO_ADMIN_TOKEN` (else the suite-wide `ARGUS_ECHO_ADMIN_TOKEN`, so the suite file can hold the one copy of
+  echo's `ARGUS_ADMIN_TOKEN`) is echo's admin token, needed when the run's checkpoint isn't the selected one;
   `PROOF_ECHO_IMAGE` is the image reference to record (a container can't report its own digest);
   `PROOF_ECHO_TIMEOUT` is the per-utterance timeout (default 300 s). Echo 0.2.0 or later.
 - **Checkpoint:** `POST /admin/load` selects the run's `checkpoint` (`null` is the stock weights, which is how a
@@ -600,9 +612,10 @@ argus-proof gate eval_report.json --min-pose-diversity 0.3 --max-pose-cluster-sh
 
 1. **Measurable first.** No pose block, fewer than 10 usable poses, a usable share of the run under 0.5, or a
    comparable share under 0.8 fails `pose_measurable`: an unmeasured run never passes the gate.
-2. **Collapse.** Diversity under the floor, or a largest pose cluster at or above `--max-pose-cluster-share`, fails
-   with the run-level code `pose_collapse` (`GateCheck.code`; run-level codes stay out of the per-image reject
+2. **Collapse.** Diversity under the floor, or a largest pose cluster at or above `--max-pose-cluster-share` (0.75
+   unless given), fails with the run-level code `pose_collapse` (`GateCheck.code`; run-level codes stay out of the per-image reject
    reasons). The detail names the largest cluster's medoid, the pose the outputs collapsed onto.
+   `--max-pose-cluster-share` given without `--min-pose-diversity` also turns the gate on, with no diversity check.
 3. **Copying is a flag, never a reject.** With at least 20 eligible poses on each side and `close_excess >= 0.1`, a
    passing `[FLAG] pose_copying (pose_copying)` check marks the run for review and counts the close pairs to compare
    at image level. **Never gate on pose copying:** a pose-conditioned generator (a ControlNet, a pose library)
@@ -724,6 +737,10 @@ uniqueness/near-dup brain, and triage by tag (`pip install "argus-proof[fiftyone
 # open the App, then fold the tags you added back into a new report on close
 argus-proof explore eval_report.json --images ./run-1/images --umap \
   --ingest reviewed.json --rater alice
+
+# if that ingest failed, the tags are kept in the dataset it names: re-ingest without rebuilding it
+argus-proof explore eval_report.json --images ./run-1/images --name <dataset> --resume --no-launch \
+  --ingest reviewed.json --rater alice
 ```
 
 ```python
@@ -751,7 +768,7 @@ guards them.
 make install   # venv + editable install with the "dev,server,cli" extras
 make test
 make lint
-make pages     # the hosted demo's static export (web/, needs Node 22)
+make pages     # the hosted demo's static export (web/, needs Node 22 and OPSEC_DENYLIST; OPSEC_NO_DENYLIST=1 locally)
 ```
 
 ## CI / Release

@@ -416,6 +416,237 @@ def test_explore_refuses_to_replace_an_existing_dataset(tmp_path: Path, monkeypa
     assert built == []
 
 
+def test_explore_keeps_an_existing_dataset_it_was_not_told_to_replace(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """With a FiftyOne database that already holds the --name dataset, explore must not rebuild it over its triage
+    tags unless --overwrite is given (audit pack-argus-proof-f5ed3ab74a)."""
+    import sys
+    import types
+
+    import argus_proof.explore as fo_explore
+
+    report = tmp_path / "r.json"
+    report.write_text(
+        EvalReport(
+            run_id="run-1",
+            aggregate=AggregateScores(n_images=0, n_passed=0, pass_rate=0.0, means=MetricScores()),
+            verdict=Verdict(passed=False),
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    fake_fiftyone = types.ModuleType("fiftyone")
+    fake_fiftyone.dataset_exists = lambda name: name == "triage"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fiftyone", fake_fiftyone)
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    replaced: list[object] = []
+
+    class FakeDataset(list):
+        name = "triage"
+
+    def rebuild(*a: object, **kw: object) -> FakeDataset:
+        replaced.append(kw.get("overwrite"))
+        return FakeDataset()
+
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", rebuild)
+    args = ["explore", str(report), "--images", str(tmp_path), "--name", "triage", "--no-launch"]
+
+    # Refused by the guard, not by a crash on the way to it.
+    result = runner.invoke(app, args)
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert result.exit_code == 2
+    assert "already exists" in result.output and "--overwrite" in result.output
+    assert replaced == []
+
+    # Positive control: the same setup with --overwrite does rebuild it, so the guard is what stopped it above.
+    result = runner.invoke(app, [*args, "--overwrite"])
+    assert result.exit_code == 0, result.output
+    assert replaced == [True]
+
+
+def test_a_failed_ingest_prints_a_retry_command_that_pastes_as_is(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """The retry line is the only way back to the App's tags: a path or name with a space or shell character must
+    survive the paste (audit pack-argus-proof-868f096fcb)."""
+    import shlex
+
+    import argus_proof.explore as fo_explore
+
+    root = tmp_path / "my runs; $HOME"
+    root.mkdir()
+    report = _explore_report(root)
+    ingest = root / "ingested report.json"
+    dataset = _FakeDataset("triage 'two'")
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    monkeypatch.setattr(fo_explore, "dataset_exists", lambda name: False)
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: dataset)
+
+    def broken(ds, rep, rater=None):  # noqa: ANN001, ANN202
+        raise OSError("database gone")
+
+    monkeypatch.setattr(fo_explore, "ingest_from_dataset", broken)
+    args = ["explore", str(report), "--images", str(root), "--name", dataset.name, "--no-launch"]
+    result = runner.invoke(app, [*args, "--ingest", str(ingest), "--rater", "a b"])
+    assert result.exit_code == 2
+    line = next(ln for ln in result.output.splitlines() if ln.strip().startswith("argus-proof explore"))
+    assert shlex.split(line) == [
+        "argus-proof",
+        *args[:-1],
+        "--resume",
+        "--no-launch",
+        "--ingest",
+        str(ingest),
+        "--rater",
+        "a b",
+    ]
+
+
+class _FakeDataset:
+    """Stands in for a fiftyone.Dataset: a name, a length and a ``persistent`` flag."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.persistent = False
+
+    def __len__(self) -> int:
+        return 0
+
+
+def _explore_report(tmp_path: Path) -> Path:
+    report = tmp_path / "r.json"
+    report.write_text(
+        EvalReport(
+            run_id="run-1",
+            aggregate=AggregateScores(n_images=0, n_passed=0, pass_rate=0.0, means=MetricScores()),
+            verdict=Verdict(passed=False),
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    return report
+
+
+def test_a_failed_ingest_keeps_the_tags_and_says_how_to_recover_them(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    import argus_proof.explore as fo_explore
+
+    report = _explore_report(tmp_path)
+    ingest = tmp_path / "ingested.json"
+    ingest.write_text('{"previous": "ingest"}\n', encoding="utf-8")
+    dataset = _FakeDataset("triage")
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    monkeypatch.setattr(fo_explore, "dataset_exists", lambda name: False)
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: dataset)
+    monkeypatch.setattr(fo_explore, "ingest_from_dataset", lambda ds, rep, rater=None: rep)
+
+    def full_disk(self, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
+        open(self, "w").close()  # noqa: PTH123, SIM115 - opening for write truncates, then the disk is full
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", full_disk)
+    result = runner.invoke(
+        app,
+        ["explore", str(report), "--images", str(tmp_path), "--name", "triage", "--no-launch", "--ingest", str(ingest)],
+    )
+    monkeypatch.undo()
+    assert result.exit_code == 2
+    # The App's tags live only in the dataset: it must outlive this process...
+    assert dataset.persistent is True
+    # ...and the error must say how to fold them back in without rebuilding it.
+    assert "'triage'" in result.output and "--resume" in result.output
+    # A failed write never truncates the previous ingest.
+    assert ingest.read_text(encoding="utf-8") == '{"previous": "ingest"}\n'
+
+
+class _InterruptedSession:
+    """A FiftyOne session whose blocking wait ends the way a user usually stops it, or with *error*."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def wait(self) -> None:
+        raise self.error
+
+
+def _explore_with_ingest(tmp_path: Path, monkeypatch, session, ingest_from=None):  # noqa: ANN001, ANN202
+    import argus_proof.explore as fo_explore
+
+    report = _explore_report(tmp_path)
+    ingest = tmp_path / "ingested.json"
+    dataset = _FakeDataset("explore-auto")  # no --name: a non-persistent dataset FiftyOne deletes on shutdown
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    monkeypatch.setattr(fo_explore, "dataset_exists", lambda name: False)
+    monkeypatch.setattr(fo_explore, "image_paths_from_dir", lambda d: {})
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: dataset)
+    monkeypatch.setattr(fo_explore, "launch_app", lambda ds: session)
+    monkeypatch.setattr(fo_explore, "ingest_from_dataset", ingest_from or (lambda ds, rep, rater=None: rep))
+    result = runner.invoke(app, ["explore", str(report), "--images", str(tmp_path), "--ingest", str(ingest)])
+    return result, dataset, ingest
+
+
+def test_ctrl_c_on_the_app_wait_still_ingests_the_tags(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """Ctrl-C ends a blocking FiftyOne session: it must not skip --ingest and lose the App's tags with a
+    non-persistent dataset (audit pack-argus-proof-0595610226)."""
+    result, _, ingest = _explore_with_ingest(tmp_path, monkeypatch, _InterruptedSession(KeyboardInterrupt()))
+    assert result.exit_code == 0, result.output
+    assert EvalReport.model_validate_json(ingest.read_text(encoding="utf-8")).run_id == "run-1"
+
+
+def test_an_unexpected_error_on_the_app_wait_keeps_the_dataset(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    result, dataset, ingest = _explore_with_ingest(tmp_path, monkeypatch, _InterruptedSession(RuntimeError("ws")))
+    assert result.exit_code != 0
+    assert dataset.persistent is True
+    assert "--resume" in result.output and not ingest.exists()
+
+
+def test_ctrl_c_during_ingest_keeps_the_dataset(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    class _Closed:
+        def wait(self) -> None:
+            return None
+
+    def interrupted(ds, rep, rater=None):  # noqa: ANN001, ANN202
+        raise KeyboardInterrupt
+
+    result, dataset, _ = _explore_with_ingest(tmp_path, monkeypatch, _Closed(), interrupted)
+    assert result.exit_code != 0
+    assert dataset.persistent is True and "--resume" in result.output
+
+
+def test_resume_reingests_an_existing_dataset_without_rebuilding_it(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    import argus_proof.explore as fo_explore
+
+    report = _explore_report(tmp_path)
+    ingest = tmp_path / "ingested.json"
+    dataset = _FakeDataset("triage")
+    built: list[object] = []
+    ingested_from: list[object] = []
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    monkeypatch.setattr(fo_explore, "dataset_exists", lambda name: True)
+    monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: built.append(kw))
+    monkeypatch.setattr(fo_explore, "load_dataset", lambda name: dataset if name == "triage" else None)
+
+    def ingest_from(ds, rep, rater=None):  # noqa: ANN001, ANN202
+        ingested_from.append(ds)
+        return rep
+
+    monkeypatch.setattr(fo_explore, "ingest_from_dataset", ingest_from)
+    args = ["explore", str(report), "--images", str(tmp_path), "--name", "triage", "--resume", "--no-launch"]
+    result = runner.invoke(app, [*args, "--ingest", str(ingest)])
+    assert result.exit_code == 0, result.output
+    assert built == []  # never rebuilt, so the App's tags are still there to read
+    assert ingested_from == [dataset]
+    assert EvalReport.model_validate_json(ingest.read_text(encoding="utf-8")).run_id == "run-1"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".ingested.json")]  # no temp file left behind
+
+
+def test_resume_needs_a_name_and_refuses_overwrite(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    import argus_proof.explore as fo_explore
+
+    report = _explore_report(tmp_path)
+    monkeypatch.setattr(fo_explore, "is_available", lambda: True)
+    monkeypatch.setattr(fo_explore, "dataset_exists", lambda name: False)
+    base = ["explore", str(report), "--images", str(tmp_path), "--resume"]
+    assert runner.invoke(app, base).exit_code == 2
+    assert runner.invoke(app, [*base, "--name", "triage", "--overwrite"]).exit_code == 2
+    missing = runner.invoke(app, [*base, "--name", "triage"])
+    assert missing.exit_code == 2 and "no FiftyOne dataset" in missing.output
+
+
 # --------------------------------------------------------------------------
 # One failed run doesn't abort the grid (#100)
 # --------------------------------------------------------------------------
