@@ -1,14 +1,16 @@
 // Post-build check for the hosted demo (`make pages`): the export is pure static files, and it publishes nothing it
 // must not.
 //
-//   - every page carries the hash-based CSP <meta>, and _headers is there for the host
+//   - every page carries the hash-based CSP <meta> (a real <meta> in its <head>, with a hashed script-src), and
+//     _headers is there for the host
 //   - no page or SVG file loads anything from another origin: no src, href (but a link's), srcset, poster, data or background
 //     attribute on any tag (SVG's <image>/<use>, <input type=image> and <frame> included) to anywhere else, no
-//     <meta http-equiv=refresh> to one, no <base>, and no CSS url() or @import to one, in a stylesheet, a <style>
-//     block or a style attribute
+//     <meta http-equiv=refresh> to one, no <base>, and no CSS url(), @import or absolute URL string (image-set(),
+//     src()) to one, in a stylesheet, a <style> block or a style attribute
 //   - the tape is in the export, every image it lists is there, and there is no image under tape/ it doesn't list
 //   - the tape carries no never-run metric (preference) and no path from the recording host or container
-//   - no home or server path, private address or email address in any text file of the export (pages, JS, RSC, JSON)
+//   - no home or server path, private address or email address in any text file of the export: every file that isn't
+//     a known binary format (images, fonts, media) or carries a NUL byte, whatever its extension
 //   - the whole export stays small (Cloudflare Pages caps a file at 25 MiB; this site aims under 40 MB in all)
 //
 //   node scripts/check-static.mjs [outDir]   (run by `npm run build`)
@@ -25,12 +27,18 @@ const list = (dir) =>
         .map((e) => join(e.parentPath, e.name))
     : [];
 
-// Quote-aware: a ">" inside a quoted attribute value doesn't end the tag. A lone quote still reads as text.
-const TAG_BODY = String.raw`((?:[^>"']|"[^"]*"|'[^']*'|["'])*)`;
+// Quote-aware: a ">" inside a quoted attribute value doesn't end the tag. A quote with no closing one after it reads as
+// text. Each quote is either the start of a quoted value or a lone one, never both, so an unterminated tag with many
+// quotes fails in linear time instead of trying every way to pair them (audit pack-argus-proof-1b9bef132a).
+const TAG_BODY = String.raw`((?:[^>"']|"[^"]*"|'[^']*'|"(?![^"]*")|'(?![^']*'))*)`;
 const ANY_TAG = new RegExp(String.raw`<([a-z][\w-]*)\b` + TAG_BODY + ">", "gi");
 const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi;
 // CSS that fetches: url(...) and @import "..." / @import url(...), whatever the quoting.
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
+// Any CSS string that is an absolute or protocol-relative URL: image-set("…" 1x), src("…") and any other function
+// that fetches a bare string (audit pack-argus-proof-67dc9c8267). A relative one stays on the page's origin.
+const CSS_STRING = /"([^"]*)"|'([^']*)'/g;
+const ABSOLUTE_URL = /^\s*(?:[a-z][a-z\d+.-]*:|[\\/]{2})/i;
 // One attribute, double-quoted, single-quoted or unquoted.
 const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 // The one absolute URL a page may carry: its own canonical address, which the browser never fetches (#166).
@@ -44,9 +52,13 @@ const LOCAL_SCHEME = new Set(["data:", "blob:", "about:"]);
 const URL_ATTRS = ["src", "poster", "background"];
 const SRCSET_ATTRS = ["srcset", "imagesrcset"];
 const LINK_TAGS = new Set(["a", "area"]);
-const CONTAINER_PATH = /"\/(?:data|models|srv|mnt)\//;
-// Text the export may carry page data or build-host paths in. Everything else (WebP, PNG, ICO, fonts) is binary.
-const TEXT_FILE = /\.(?:html|js|mjs|cjs|txt|json|css|map|xml|svg|webmanifest|md)$/i;
+// A recording-container root wherever a path starts: after a quote, a backtick, whitespace, "=", "(", ":" or at the
+// start of a line, not only after a double quote (audit pack-argus-proof-59ab9b29bc). Not after a letter, digit, ".",
+// "-" or "~", so a URL path such as https://host/data/x isn't one.
+const CONTAINER_PATH = /(?<![\w.~-])\/(?:data|models|srv|mnt)\//m;
+// Formats that are binary, so the text scan skips them. Every other file is scanned, whatever its extension (or none:
+// _headers, _redirects), unless it holds a NUL byte (audit pack-argus-proof-643261822c).
+const BINARY_FILE = /\.(?:webp|png|jpe?g|gif|ico|avif|bmp|woff2?|ttf|otf|eot|mp3|mp4|webm|ogg|wav|wasm|pdf|zip|gz|br)$/i;
 
 /** @param {string} attrs the text between a tag's name and its `>` @returns {Map<string, string>} */
 function attributes(attrs) {
@@ -99,7 +111,7 @@ export function isForeign(url) {
 const refreshUrl = (content) => /^\s*[\d.]*\s*[;,]?\s*(?:url\s*=\s*)?["']?([^"']*)/i.exec(content)?.[1] ?? "";
 
 /**
- * The URLs in *css* that point at another origin: every `url(...)` and `@import`.
+ * The URLs in *css* that point at another origin: every `url(...)`, `@import` and absolute URL string.
  *
  * @param {string} css @returns {string[]}
  */
@@ -108,6 +120,10 @@ export function foreignCss(css) {
   for (const m of css.matchAll(CSS_URL)) {
     const url = m.slice(1).find((v) => v !== undefined) ?? "";
     if (isForeign(url)) hits.push(m[0]);
+  }
+  for (const m of css.matchAll(CSS_STRING)) {
+    const value = m[1] ?? m[2];
+    if (ABSOLUTE_URL.test(value) && isForeign(value) && !hits.some((hit) => hit.includes(m[0]))) hits.push(m[0]);
   }
   return hits;
 }
@@ -155,6 +171,33 @@ export function foreignLoads(html) {
 }
 
 /**
+ * Whether *html* carries the hash-based CSP: a `<meta http-equiv="Content-Security-Policy">` (any case or quoting) in
+ * its `<head>`, not in a comment, whose content has a `default-src` and a `script-src` with a sha256 hash source. A
+ * substring match passed the text anywhere, and missed a single-quoted or unquoted spelling
+ * (audit pack-argus-proof-9761bc9af7).
+ *
+ * @param {string} html @returns {boolean}
+ */
+export function hasCspMeta(html) {
+  const head = /<head\b[^>]*>([\s\S]*?)<\/head\s*>/i.exec(html.replace(/<!--[\s\S]*?-->/g, ""))?.[1] ?? "";
+  for (const [, rawName, rest] of head.matchAll(ANY_TAG)) {
+    if (rawName.toLowerCase() !== "meta") continue;
+    const attrs = attributes(rest);
+    if ((attrs.get("http-equiv") ?? "").trim().toLowerCase() !== "content-security-policy") continue;
+    const directives = new Map(
+      (attrs.get("content") ?? "")
+        .split(";")
+        .map((d) => d.trim().split(/\s+/))
+        .filter(([name]) => name)
+        .map(([name, ...sources]) => [name.toLowerCase(), sources]),
+    );
+    if (directives.has("default-src") && (directives.get("script-src") ?? []).some((src) => src.startsWith("'sha256-")))
+      return true;
+  }
+  return false;
+}
+
+/**
  * Opsec problems in one exported file's text: the deny-list and private paths/addresses/emails, and a path from the
  * recording container. Run over every text file in the export, not only the pages: JS chunks, RSC payloads and JSON
  * embed the same page data.
@@ -178,7 +221,7 @@ export function checkExport(out, denylist) {
   const files = list(out);
   for (const file of files.filter((f) => /\.(?:html|svg)$/i.test(f))) {
     const markup = readFileSync(file, "utf8");
-    if (file.endsWith(".html") && !markup.includes('http-equiv="Content-Security-Policy"'))
+    if (file.endsWith(".html") && !hasCspMeta(markup))
       problems.push(`${file} has no CSP <meta>`);
     // An SVG file fetches through <image>/<use> and its CSS as a page does.
     for (const tag of foreignLoads(markup)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
@@ -186,8 +229,10 @@ export function checkExport(out, denylist) {
   for (const file of files.filter((f) => f.endsWith(".css")))
     for (const url of foreignCss(readFileSync(file, "utf8")))
       problems.push(`${file} loads from another origin: ${url.slice(0, 120)}`);
-  for (const file of files.filter((f) => TEXT_FILE.test(f)))
-    problems.push(...textProblems(file, readFileSync(file, "utf8"), denylist));
+  for (const file of files.filter((f) => !BINARY_FILE.test(f))) {
+    const bytes = readFileSync(file);
+    if (!bytes.includes(0)) problems.push(...textProblems(file, bytes.toString("utf8"), denylist));
+  }
   if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
 
   const root = join(out, "tape");
