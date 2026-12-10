@@ -101,11 +101,15 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 #      suggestive, explicit), recorded beside the safety metric and never gated on:
 #      ImageScores.content_rating, ScoredImage.content_rating, and
 #      AggregateScores.content_ratings, the count of rated images per rating.
+# 1.20: PoseComparison.close_excess is back in [0, 1], reverting 1.12's widening. puppet clamps it
+#      (max(0, close_share - baseline)) and argus-cortex's pose_wire, the contract, makes it a Unit, so a negative
+#      value never arrived; proof now validates puppet's /compare reply with that model (#217). Every value proof
+#      has written fits, so no stored report changes.
 # Since 1.7, GateConfig rejects ``weights`` / ``hard_gates`` keys that aren't a
 # MetricScores field. Such a key never matched a score, so its weight or gate
 # silently never applied; a payload that used one now fails validation instead.
 # Treated as a bug fix, not a wire break, so no major bump.
-PROOF_VERSION = "1.19"
+PROOF_VERSION = "1.20"
 
 # Majors of the proof contract this build understands. Refuse anything else up
 # front rather than deserialize it into the wrong shape.
@@ -708,9 +712,9 @@ class PoseComparison(BaseModel):
 
     ``close_share`` is the share of eligible outputs within ``threshold`` of a
     training frame; ``baseline_close_share`` is the same statistic inside the
-    training set (leave-one-out), and ``close_excess`` the signed difference
-    (in [-1, 1]; negative when outputs are close to training frames less often
-    than the training frames are to each other): the run-level copying signal. A pose-conditioned generator shows a high excess by
+    training set (leave-one-out), and ``close_excess`` how far the first exceeds
+    the second, ``max(0, close_share - baseline_close_share)``: the run-level
+    copying signal. A pose-conditioned generator shows a high excess by
     design, so it is evidence for review, never a reject. ``training_diversity``
     and ``training_largest_cluster_share`` describe the training set itself, so a
     collapse onto a pose the training set is dominated by reads as a dataset
@@ -727,7 +731,9 @@ class PoseComparison(BaseModel):
     close_share: float | None = Field(default=None, ge=0.0, le=1.0)
     baseline_eligible: int = Field(ge=0)
     baseline_close_share: float | None = Field(default=None, ge=0.0, le=1.0)
-    close_excess: float | None = Field(default=None, ge=-1.0, le=1.0)
+    # In [0, 1] (wire 1.20): argus-cortex's pose_wire.PoseSetComparison is the bound for every puppet-derived field
+    # here, and test_scorers_pose checks the limits still agree with it (#217).
+    close_excess: float | None = Field(default=None, ge=0.0, le=1.0)
     output_nn_distance: PoseDistanceQuantiles | None = None
     reference_nn_distance: PoseDistanceQuantiles | None = None
     coverage_divergence: float | None = Field(default=None, ge=0.0, le=1.0)

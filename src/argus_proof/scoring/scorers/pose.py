@@ -36,6 +36,7 @@ from urllib.parse import quote
 
 import structlog
 from argus_cortex.peers import peer_url
+from argus_cortex.pose_wire import Coverage, DistanceQuantiles, PoseSetComparison
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from argus_proof.models import (
@@ -151,40 +152,18 @@ class PuppetStats(_PuppetDoc):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-class _Quantiles(_Part):
-    n: int
-    p01: float
-    p10: float
-    p50: float
-    p90: float
-
-    def to_proof(self) -> PoseDistanceQuantiles:
-        return PoseDistanceQuantiles(n=self.n, p01=self.p01, p10=self.p10, p50=self.p50, p90=self.p90)
+# puppet's /compare reply is validated with the contract argus-cortex owns (argus_cortex.pose_wire, #217), not a
+# local copy whose limits can drift from it: close_excess is a Unit there (puppet clamps it at 0), so a reply that
+# breaks the contract is refused here, and the pose comparison reads "not checked", never a made-up number.
+PuppetComparison = PoseSetComparison
 
 
-class _Match(_Part):
-    image: str
-    nearest: str | None = None
-    distance: float | None = None
-    close: bool = False
+def _quantiles(q: DistanceQuantiles | None) -> PoseDistanceQuantiles | None:
+    return PoseDistanceQuantiles(n=q.n, p01=q.p01, p10=q.p10, p50=q.p50, p90=q.p90) if q is not None else None
 
 
-class PuppetComparison(_PuppetDoc):
-    output_count: int
-    matched_count: int
-    reference_count: int
-    matches: list[_Match] = Field(default_factory=list)
-    close_eligible: int
-    close_share: float
-    baseline_eligible: int
-    baseline_close_share: float | None = None
-    close_excess: float | None = None
-    output_nn_distance: _Quantiles | None = None
-    reference_nn_distance: _Quantiles | None = None
-    threshold: float
-    coverage_divergence: float
-    reference_coverage: _Coverage = Field(default_factory=_Coverage)
-    params: dict[str, Any] = Field(default_factory=dict)
+def _coverage(c: Coverage) -> PoseCoverage:
+    return PoseCoverage(stance=dict(c.stance), arms=dict(c.arms), facing=dict(c.facing))
 
 
 def check_pose_result(doc: object) -> dict:
@@ -342,7 +321,7 @@ class PuppetClient:
             wait = float(2**attempt)
         return min(wait, MAX_RETRY_AFTER_S)
 
-    def _doc(self, model: type[_PuppetDoc], payload: Any, route: str) -> Any:
+    def _doc(self, model: type[BaseModel], payload: Any, route: str) -> Any:
         try:
             return model.model_validate(payload)
         except ValidationError as exc:
@@ -656,11 +635,11 @@ class PoseScorer:
             baseline_eligible=cmp.baseline_eligible,
             baseline_close_share=cmp.baseline_close_share,
             close_excess=cmp.close_excess,
-            output_nn_distance=cmp.output_nn_distance.to_proof() if cmp.output_nn_distance else None,
-            reference_nn_distance=cmp.reference_nn_distance.to_proof() if cmp.reference_nn_distance else None,
+            output_nn_distance=_quantiles(cmp.output_nn_distance),
+            reference_nn_distance=_quantiles(cmp.reference_nn_distance),
             # 0 or 1 by convention when a side has no usable pose: not a measured divergence
             coverage_divergence=cmp.coverage_divergence if output_usable and cmp.reference_count else None,
-            reference_coverage=cmp.reference_coverage.to_proof() if cmp.reference_count else None,
+            reference_coverage=_coverage(cmp.reference_coverage) if cmp.reference_count else None,
             training_diversity=training_stats.diversity if measured else None,
             training_largest_cluster_share=(
                 training_stats.largest_cluster_share if training_stats is not None and training_stats.usable else None

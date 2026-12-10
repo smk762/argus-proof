@@ -338,7 +338,8 @@ def test_pose_never_fabricates_a_zero(tmp_path: Path) -> None:
     fake = FakePuppet()
     fake.stats.update(usable=1, comparable_pairs=0, comparable_share=0.0, diversity=0.0, mean_pairwise_distance=0.0)
     fake.compare.update(close_eligible=0, close_share=0.0, baseline_close_share=None, close_excess=None)
-    fake.compare["output_nn_distance"] = None
+    # As puppet sends it (and cortex's pose_wire requires): each distance block is null with its share.
+    fake.compare.update(output_nn_distance=None, reference_nn_distance=None)
     export, frames = _training(tmp_path)
     pose = PoseScorer(fake.client()).score(_images(tmp_path), training=frames, export_dir=export)
     assert (pose.usable, pose.diversity, pose.comparable_share, pose.mean_pairwise_distance) == (1, None, None, None)
@@ -421,14 +422,44 @@ def test_fixtures_are_tiny_and_hold_no_images() -> None:
         assert json.loads(raw)["puppet_version"].startswith("1.")
 
 
-def test_a_negative_close_excess_is_kept_not_refused(tmp_path: Path) -> None:
-    # close_excess is close_share - baseline_close_share: a run near training frames less often than the training
-    # frames are near each other reads negative, and that's the healthy case, not a malformed payload.
+def test_a_compare_reply_that_breaks_cortexs_contract_is_not_checked_not_scored(tmp_path: Path) -> None:
+    # puppet clamps close_excess at 0 and argus-cortex's pose_wire makes it a Unit (#217): a negative one is a reply
+    # outside the contract. The comparison reads "not checked"; the pose block and the run go on.
     fake = FakePuppet()
     fake.compare.update(close_share=0.1, baseline_close_share=0.4, close_excess=-0.3)
     export, frames = _training(tmp_path)
     pose = PoseScorer(fake.client()).score(_images(tmp_path), training=frames, export_dir=export)
-    assert pose.comparison is not None and pose.comparison.close_excess == pytest.approx(-0.3)
+    assert pose.comparison is None and pose.diversity is not None
+    assert pose.provenance.training.startswith("not checked: puppet's /compare answer was refused")
+
+
+def _bounds(schema: dict, defs: dict) -> tuple:
+    """A JSON-schema property's type and numeric limits, null branch dropped (proof keeps some fields nullable)."""
+    if "$ref" in schema:
+        schema = defs[schema["$ref"].rsplit("/", 1)[-1]]
+    branches = [b for b in schema.get("anyOf", [schema]) if b.get("type") != "null"]
+    (b,) = branches
+    return b.get("type"), b.get("minimum"), b.get("maximum"), b.get("exclusiveMinimum"), b.get("exclusiveMaximum")
+
+
+def test_proofs_pose_comparison_keeps_cortexs_limits() -> None:
+    """PoseComparison republishes puppet's comparison numbers; their limits must be argus-cortex's, the contract, so
+    the next drift (1.12 widened close_excess to [-1, 1]) fails here (#217)."""
+    from argus_cortex.pose_wire import PoseSetComparison
+
+    from argus_proof.models import PoseComparison
+
+    ours, theirs = PoseComparison.model_json_schema(), PoseSetComparison.model_json_schema()
+    shared = sorted(
+        (set(ours["properties"]) & set(theirs["properties"])) - {"output_nn_distance", "reference_nn_distance"}
+    )
+    assert {"close_excess", "close_share", "baseline_close_share", "coverage_divergence", "threshold"} <= set(shared)
+    for name in shared:
+        if name == "reference_coverage":
+            continue  # an object: proof's PoseCoverage, converted field by field
+        assert _bounds(ours["properties"][name], ours.get("$defs", {})) == _bounds(
+            theirs["properties"][name], theirs.get("$defs", {})
+        ), name
 
 
 def test_a_pass_that_cannot_reach_puppet_drops_the_previous_pass_models(tmp_path: Path) -> None:
