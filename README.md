@@ -774,7 +774,8 @@ make pages     # the hosted demo's static export (web/, needs Node 22 and OPSEC_
 
 - **CI** runs via the shared [`argus-ci`](https://github.com/smk762/argus-ci) reusable workflow.
 - **Release** publishes to PyPI (OIDC trusted publishing) and GHCR on `v*` tags: the thin image and the `-score`
-  variant. The `-score` job runs `scripts/check_scorers.py` inside the image before pushing it. CI has no GPU, so
+  variant. The `-score` job runs `scripts/check_scorers.py` inside the image (piped in on stdin: the image carries no
+  source tree) before pushing it. CI has no GPU, so
   that proves the scorers import, not that they run on CUDA.
 - CI's `score-imports` job installs the `[score]` extra (CPU torch) and runs the same check, so a pin that resolves but
   won't import fails CI instead of quietly dropping a metric.

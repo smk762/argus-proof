@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Release: the `-score` image's smoke test pipes `scripts/check_scorers.py` into the container on stdin. The image
+  carries no source tree since 0.9.0, so `python scripts/check_scorers.py` found no file and `0.9.0-score` was not
+  pushed; a `cortex-released` dispatch rebuilds it from the `v0.9.0` tag with this step.
+
 ## [0.9.0] - 2026-12-10
 
 ### Security
