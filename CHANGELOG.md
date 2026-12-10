@@ -67,6 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Moderation: a detector that returns a non-mapping or a non-numeric score is recorded as that detector's failure,
+  as an exception is, rather than aborting the whole pass (audit).
+- `check-static` (hosted demo) finds a recording-container path (`/data/`, `/models/`, `/srv/`, `/mnt/`) in any
+  quoting, mid-string and after `file://`, and scans the document an `<iframe srcdoc>` carries for foreign loads
+  (audit).
 - `gate`: a report with more passes than groups fails a `--min-pass-rate` check too, not only the Wilson-bound one;
   its `pass_rate` comes from the same mismatched counts.
 - The remote backend removes the images and manifest it wrote on any failure, not only a `BackendError` (a progress

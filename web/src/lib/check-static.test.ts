@@ -83,6 +83,21 @@ describe("check-static", () => {
     expect(output).toContain("loads from another origin");
   });
 
+  it.each([
+    ["an image", '<iframe srcdoc="&lt;img src=https://cdn.example/x&gt;"></iframe>'],
+    ["a style attribute", "<iframe srcdoc='<div style=\"background:url(//cdn.example/a.webp)\"></div>'></iframe>"],
+    ["a nested srcdoc", '<iframe srcdoc="&lt;iframe srcdoc=&apos;&lt;script src=//cdn.example/a.js&gt;&lt;/script&gt;&apos;&gt;"></iframe>'],
+  ])("refuses an <iframe srcdoc> document that loads from another origin through %s", (_, tag) => {
+    // audit pack-argus-proof-0fde5993d8
+    const { ok, output } = check(tag);
+    expect(ok).toBe(false);
+    expect(output).toContain("loads from another origin");
+  });
+
+  it("passes an <iframe srcdoc> that loads only from its own origin", () => {
+    expect(check('<iframe srcdoc="&lt;img src=/tape/a.webp&gt;"></iframe>')).toMatchObject({ ok: true });
+  });
+
   it("passes same-origin references in the newly checked tags, and links to follow", () => {
     const body =
       '<svg><use href="#icon"/><image href="/a.webp"/></svg><input type="image" src="/go.webp">' +
@@ -184,6 +199,7 @@ describe("check-static", () => {
     ["a single-quoted JS string", "_next/static/chunks/a.js", "const p='/models/sdxl.safetensors';"],
     ["a template literal", "_next/static/chunks/b.js", "const p=`/data/runs/${id}`;"],
     ["the middle of a message", "data.json", '{"error":"failed to open /data/runs/x.png"}'],
+    ["a file:// URL", "index.txt", "0:file:///mnt/runs/a.png"],
   ])("refuses a container path in %s", (_, name, text) => {
     const { ok, output } = check("", { [name]: text });
     expect(ok).toBe(false);
