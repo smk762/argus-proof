@@ -46,8 +46,9 @@ it (InsightFace, DINOv2, CLIP-IQA in its own process) (#83, #107). The first lea
 - **Speech.** One preemptible `batch` lease per run, `speak-xtts` (target `xtts`) or `speak-qwen` (target `tts`),
   yielding between utterances on the same node; work goes only to the configured echo URL (#131). `speak-qwen` is
   5800 MiB, Qwen's measured process peak of 5692 MiB on long cloned utterances on an RTX 4060 (#143, #146).
-- **Nothing resident.** `gpu-tenant.yaml` declares `residents: []`; `score` has `model_mb: 0` (#107). Its 3500 MiB is
-  a measured 1399 MiB for the torch scorers plus an estimated 1500 MiB for InsightFace, rounded up (#107).
+- **Nothing resident.** `gpu-tenant.yaml` declares `residents: []`; `score` has `model_mb: 0` (#107). Its 2500 MiB is
+  the whole pass's measured 1872 MiB peak on an RTX 3090, InsightFace on CUDA included, rounded up (#109; it was
+  3500 MiB, 1399 measured for the torch scorers plus 1500 estimated for InsightFace, #107).
 - **Registration.** `argus-proof serve` registers the tenant with the broker at startup through cortex's
   `aregistered`, given `ARGUS_GPU_BROKER_URL`; a read-only server does not register, and an unreachable broker does
   not stop startup (#151).
