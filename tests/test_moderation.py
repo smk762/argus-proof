@@ -375,15 +375,26 @@ def test_overlapping_calls_keep_their_own_detector_failures() -> None:
 
         def moderate_image(self, image_path: Path) -> CategoryScores | None:
             if Path(image_path).stem == "b":
-                mod.moderate_texts(["fine"])
+                nested.append(moderate_texts(["fine"], mod))
             return {"weapons": 0.7}
 
+    class TextBoom(FakeTextDetector):
+        name = "text-boom"
+
+        def moderate_text(self, text: str) -> CategoryScores | None:
+            raise RuntimeError("text model exploded")
+
+    nested: list[ModerationReport] = []
     mod = PolicyModerator(
         image_detectors=[Boom({}), Overlapping({})],
-        text_detectors=[FakeTextDetector({"fine": {}})],
+        # The nested call has a failure of its own, so a shared failure list would leak it into the outer report.
+        text_detectors=[TextBoom({}), FakeTextDetector({"fine": {}})],
     )
     report = moderate_images([Path("a.png"), Path("b.png")], mod)
     assert len(report.detector_failures) == 1 and "boom" in report.detector_failures[0]
+    assert not any("text-boom" in f for f in report.detector_failures)
+    (inner,) = nested
+    assert len(inner.detector_failures) == 1 and "text-boom" in inner.detector_failures[0]
 
 
 def test_the_moderator_keeps_no_per_call_failures() -> None:
