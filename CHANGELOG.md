@@ -118,7 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rebuilding it. The ingest report is written to a temp file and renamed, so a failed write no longer truncates the
   previous one.
 - The `speak-qwen` lease asks for 5800 MiB (was 5200): Qwen3-TTS 0.6B with Base and CustomVoice loaded peaked at 5692 MiB
-  speaking 27 s cloned utterances on dragon's RTX 4060 (5178 was a short utterance), and keeps that reserved while loaded.
+  speaking 27 s cloned utterances on an 8 GB RTX 4060 (5178 was a short utterance), and keeps that reserved while loaded.
 - `score --require-scorers identity` (or `likeness`) exits 2 when the run's inputs leave that metric empty: no reference
   images, or for identity a `--target-category` other than `identity`. It used to pass.
 - A speech run no longer loads echo's stock weights afterwards when `/health` did not report which checkpoint was
@@ -138,7 +138,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The `speak-qwen` lease asks for 5200 MiB (was 4800): Qwen3-TTS speaks clones only with its Base model loaded beside
-  CustomVoice, measured at 5178 MiB peak on the 0.6B models (echo#6). Checked against dragon's echo Qwen 0.3.0: a clone
+  CustomVoice, measured at 5178 MiB peak on the 0.6B models (echo#6). Checked against a real argus-echo Qwen 0.3.0: a clone
   is spoken on `base`, the slot fingerprint recomputes, and the same seed gives byte-identical audio.
 
 ## [0.7.1] - 2026-11-22
@@ -148,7 +148,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Speech runs work against a real argus-echo 0.2.0 engine. Two assumptions only the fake echo shared broke every run:
   echo's `/health` names its engines `xtts-v2` and `qwen-tts` (proof expected `xtts` / `qwen`), and a clone is spoken by
   the `voice_clone_id` `/clone-voice` answers with (`voice_clones/<id>/prompt.pt`), not by its bare `companion_id`.
-  Checked against dragon's XTTS 0.2.0: the weights fingerprint recomputes from `/health`, the same seed gives
+  Checked against a real argus-echo XTTS 0.2.0: the weights fingerprint recomputes from `/health`, the same seed gives
   byte-identical audio, another seed differs, and the clone is deleted.
 
 ## [0.7.0] - 2026-11-22
@@ -383,7 +383,7 @@ identity references that are copies of training images are refused; and argus-co
   would load without a SHA256 in the manifest. A user template with a hard-coded file needs a slot.
 - The `diffusers` and `a1111` backends refuse `text_encoders`, as they refuse `guidance`.
 - **The suggested NudeNet server is the suite's shared 640m** (#80): argus-retina's
-  `ghcr.io/smk762/argus-retina-nudenet` on morpheus :8130, in `.env.example`, the README and the
+  `ghcr.io/smk762/argus-retina-nudenet` (run as a shared server), in `.env.example`, the README and the
   safety scorer's docstring, in place of the upstream 320n image.
 - **argus-cortex `>=0.7,<0.8`**, with the `[remote,yaml]` extras for the broker client and
   tenant-manifest loading (was `>=0.4,<0.5`).
@@ -534,7 +534,11 @@ First release: the MVP evaluation pipeline for trained LoRAs.
   `/run/stream`, report/HITL/refine endpoints, and model and export listings.
 - Container image `ghcr.io/smk762/argus-proof`.
 
-[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/smk762/argus-proof/compare/v0.7.1...v0.8.0
+[0.7.1]: https://github.com/smk762/argus-proof/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/smk762/argus-proof/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/smk762/argus-proof/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/smk762/argus-proof/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/smk762/argus-proof/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/smk762/argus-proof/compare/v0.4.0...v0.5.0
