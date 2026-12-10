@@ -26,6 +26,18 @@ describe("denylistFromEnv", () => {
   });
 });
 
+describe("opsecHits denylist line numbers", () => {
+  // Lowercasing "İ" (U+0130) yields two code units, so indexes into the lowercased whole text drift past the original.
+  it("reports the line a hit is on when an earlier character changes length when lowercased", () => {
+    const text = `${"İ".repeat(40)} alpha\n${"x\n".repeat(50)}`;
+    expect(opsecHits(text, ["alpha"])).toEqual([{ kind: "denylisted term", match: "(withheld)", line: 1 }]);
+  });
+
+  it("counts every occurrence, including one right after another", () => {
+    expect(opsecHits("ALPHAalpha\nx alpha", ["alpha"]).map((h) => h.line)).toEqual([1, 1, 2]);
+  });
+});
+
 describe("opsecHits address ranges", () => {
   const kinds = (text: string) => opsecHits(text, []).map((h) => h.kind);
 
