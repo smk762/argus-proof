@@ -181,9 +181,7 @@ def test_the_image_fetches_no_model_weights() -> None:
     # Llama Guard's licence restricts redistributing its weights, and proof's MIT image must not carry AGPL ones
     # (NudeNet's live in argus-retina's image): the image ships code only, and a host fetches weights itself. These
     # are the ways a Dockerfile would pull them in.
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8").lower()
-    banned = ("huggingface", "hf_hub", "snapshot_download", "hf download", "llama", "nudenet", *WEIGHT_SUFFIXES)
-    assert [b for b in banned if b in dockerfile] == []
+    assert _weight_fetches((ROOT / "Dockerfile").read_text(encoding="utf-8")) == []
 
     # The Dockerfile's text is not the whole image (audit pack-argus-proof-bd5ce3f207). A script copied from the build
     # context and run, or a base image that bakes weights in, would pass the scan above. So the final stage takes
@@ -298,14 +296,71 @@ def test_the_runtime_stage_check_catches_every_way_in() -> None:
         assert _runtime_stage_problems(ok + bad) != [], bad
 
 
+def _weight_fetches(text: str) -> list[str]:
+    """The banned names a Dockerfile spells, in its raw text or in its instructions as Docker runs them: continuation
+    lines joined (``hf \\`` then ``download``), whitespace runs collapsed and shell quotes dropped (``"hug""gingface"``)
+    (audit pack-argus-proof-98467e4c68)."""
+    banned = ("huggingface", "hf_hub", "snapshot_download", "hf download", "llama", "nudenet", *WEIGHT_SUFFIXES)
+    instructions = " ".join(line for _, _, lines in _dockerfile_stages(text) for line in lines)
+    normalised = re.sub(r"\s+", " ", re.sub(r"[\"']", "", instructions)).lower()
+    return [b for b in banned if b in text.lower() or b in normalised]
+
+
+def test_a_split_or_quoted_weight_fetch_is_caught() -> None:
+    for text in (
+        "FROM python:3.11-slim\nRUN hf \\\n    download meta/x\n",
+        "FROM python:3.11-slim\r\nRUN hf \\\r\n download meta/x\r\n",
+        'FROM python:3.11-slim\nRUN pip install "hug""gingface_hub"\n',
+        "FROM python:3.11-slim\nRUN python -c 'import hf_''hub'\n",
+    ):
+        assert _weight_fetches(text) != [], text
+    assert _weight_fetches("FROM python:3.11-slim\nRUN pip install pillow\n") == []
+
+
+def _final_stage_user_problem(text: str) -> str | None:
+    """Why the image would run as root, or None. USER does not carry across FROM, so only the final stage counts
+    (audit pack-argus-proof-77a315c79e); a USER separated by a tab counts too (pack-argus-proof-3e3960c5cb); and the
+    useradd that creates the user with uid 1000 must be a RUN of that stage, not a comment or another stage
+    (pack-argus-proof-dcfd160a4c). Comments are already dropped and continuations joined (CRLF too)."""
+    stages = _dockerfile_stages(text)
+    final = stages[-1][2] if stages else []
+    users = [m.group(1).strip() for line in final if (m := re.match(r"USER\s+(\S.*)", line, re.IGNORECASE))]
+    if not users:
+        return "the final stage sets no USER, so the container runs as root"
+    user = users[-1]
+    if user.split(":", 1)[0] in {"root", "0"}:
+        return f"the final stage's USER is {user}"
+    name = re.escape(user.split(":", 1)[0])
+    runs = [line for line in final if re.match(r"RUN\s", line, re.IGNORECASE)]
+    if not any(re.search(r"\buseradd\b.*--uid[ =]1000\b.*\b" + name + r"\b", line) for line in runs):
+        return f"no RUN in the final stage creates {user} with uid 1000"
+    return None
+
+
 def test_the_image_runs_as_a_non_root_user() -> None:
     # The server takes uploads and drives ComfyUI and the scorers; a process that escapes it must not be root in the
-    # container. The last USER wins, so it must name a non-root user (uid 1000, the suite convention).
-    lines = (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
-    users = [line.split(None, 1)[1].strip() for line in lines if line.strip().upper().startswith("USER ")]
-    assert users, "the Dockerfile sets no USER, so the container runs as root"
-    assert users[-1] not in {"root", "0", "0:0", "root:root"}
-    assert re.search(r"useradd\b[^\n]*--uid 1000\b[^\n]*\b" + re.escape(users[-1]) + r"\b", "\n".join(lines))
+    # container. The final stage's last USER wins, so it must name a non-root user (uid 1000, the suite convention)
+    # that the final stage creates.
+    assert _final_stage_user_problem((ROOT / "Dockerfile").read_text(encoding="utf-8")) is None
+
+
+def test_a_root_runtime_user_is_caught_however_it_is_spelled() -> None:
+    ok = "FROM python:3.11-slim\nRUN useradd --uid 1000 --gid 1000 proof\nUSER proof\n"
+    assert _final_stage_user_problem(ok) is None
+    for bad in (
+        # USER and useradd only in a discarded builder stage: the runtime stage runs as root.
+        "FROM python:3.11-slim AS build\nRUN useradd --uid 1000 app\nUSER app\nFROM python:3.11-slim\nCMD x\n",
+        # The user is created in the builder stage only.
+        "FROM python:3.11-slim AS build\nRUN useradd --uid 1000 app\nFROM python:3.11-slim\nUSER app\n",
+        ok + "USER\troot\n",  # a tab, not a space
+        ok + "user 0:0\n",
+        "FROM python:3.11-slim\n# RUN useradd --uid 1000 proof\nUSER proof\n",  # a commented-out useradd
+        'FROM python:3.11-slim\nLABEL note="useradd --uid 1000 proof"\nUSER proof\n',  # not a RUN
+    ):
+        assert _final_stage_user_problem(bad) is not None, bad
+    # A useradd split over continuation lines, CRLF included, still counts.
+    split = "FROM python:3.11-slim\r\nRUN useradd \\\r\n  --uid 1000 proof\r\nUSER proof\r\n"
+    assert _final_stage_user_problem(split) is None
 
 
 def _missing_citations(text: str) -> list[str]:
