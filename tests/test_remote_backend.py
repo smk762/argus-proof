@@ -253,3 +253,26 @@ def test_any_failure_after_the_writes_removes_the_images_and_the_manifest(tmp_pa
     assert list((tmp_path / "run").glob("*.png")) == []
     assert not (tmp_path / "run" / "manifest.json").exists()
     assert events[-1].type == "error"
+
+
+def test_a_failed_run_leaves_an_earlier_runs_files_as_they_were(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-run into the same dir that fails must not overwrite, then delete, the earlier run's image and manifest
+    (audit pack-argus-proof-4de3caffef): cleanup removes only what this call created."""
+    from argus_proof.backends import remote
+
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "run-1-1.png").write_bytes(b"earlier image")
+    (out / "manifest.json").write_text("earlier manifest")
+
+    def fail(*a, **kw):  # noqa: ANN002, ANN003, ANN202
+        raise BackendError("disk full")
+
+    monkeypatch.setattr(remote, "write_manifest", fail)
+    with pytest.raises(BackendError, match="disk full"):
+        RemoteBackend("http://svc", transport=FakeTransport()).generate(_spec([1]), out)
+    assert (out / "run-1-1.png").read_bytes() == b"earlier image"
+    assert (out / "manifest.json").read_text() == "earlier manifest"
+    assert sorted(p.name for p in out.iterdir()) == ["manifest.json", "run-1-1.png"]
