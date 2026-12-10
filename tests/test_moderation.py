@@ -35,7 +35,8 @@ class FakeImageDetector:
         return self._available
 
     def moderate_image(self, image_path: Path) -> CategoryScores | None:
-        return self._by_stem.get(Path(image_path).stem, {})
+        # An unregistered stem has no verdict (None), not a clean one ({}): register {} for a clean image.
+        return self._by_stem.get(Path(image_path).stem)
 
 
 class FakeTextDetector:
@@ -50,7 +51,20 @@ class FakeTextDetector:
         return self._available
 
     def moderate_text(self, text: str) -> CategoryScores | None:
-        return self._by_text.get(text, {})
+        # An unregistered text has no verdict (None), not a clean one ({}): register {} for a clean text.
+        return self._by_text.get(text)
+
+
+def test_an_item_the_fakes_were_not_given_is_unscored_not_clean() -> None:
+    """The fakes must not hand a test a clean verdict it never registered (audit pack-argus-proof-ff47a5c1b9):
+    an unregistered item is no verdict, which moderation refuses to read as safe."""
+    images = PolicyModerator(image_detectors=[FakeImageDetector({"known": {}})])
+    with pytest.raises(ModerationError, match="returned no verdict"):
+        images.moderate_images([Path("unregistered.png")])
+    texts = PolicyModerator(text_detectors=[FakeTextDetector({"known": {}})])
+    with pytest.raises(ModerationError, match="returned no verdict"):
+        texts.moderate_texts(["unregistered"])
+    assert images.moderate_images([Path("known.png")]) == [{}]
 
 
 def test_taxonomy_is_stable_and_versioned() -> None:
@@ -113,7 +127,9 @@ def test_moderate_images_builds_an_output_report(tmp_path: Path) -> None:
 
 
 def test_moderate_texts_flags_a_toxic_prompt() -> None:
-    mod = PolicyModerator(text_detectors=[FakeTextDetector({"hurt someone": {"violence": 0.95}})])
+    mod = PolicyModerator(
+        text_detectors=[FakeTextDetector({"hurt someone": {"violence": 0.95}, "a serene landscape": {}})]
+    )
     report = moderate_texts(["hurt someone", "a serene landscape"], mod)
     assert report.side == "input" and report.n_items == 2
     assert report.categories["violence"].hit_rate == pytest.approx(0.5)

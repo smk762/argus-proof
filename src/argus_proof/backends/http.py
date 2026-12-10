@@ -123,6 +123,10 @@ class UrllibTransport:
         # urlsplit lowercases the scheme; _OPENER has no file:, ftp: or data: handler either, for redirects.
         if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
             raise BackendError(f"{self.label} URL must be http or https, not {url!r}")
+        # The path is appended as text, so one carrying '@', '//' or a ':port' could move the request (and its
+        # credential headers) to another host. It must land on the base URL's own origin.
+        if not path.startswith("/") or _origin(url) != _origin(self.base):
+            raise BackendError(f"{self.label} request path {path!r} would leave {self.base!r}")
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         return self._open(req)
 

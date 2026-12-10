@@ -19,6 +19,9 @@ hashes it reports. Credentials are an ``Authorization: Bearer`` header via
 from __future__ import annotations
 
 import contextlib
+import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import structlog
@@ -82,8 +85,8 @@ class RemoteBackend:
         total = len(spec.seeds)
         emit(ProgressEvent(run_id=spec.run_id, type="start", total=total))
 
-        written: list[Path] = []
-        manifest_path: Path | None = None
+        created: list[Path] = []
+        staging: Path | None = None
         try:
             resp = self.transport.post_json("/generate", {"spec": spec.model_dump(mode="json")})
             manifest = self._parse_manifest(resp, spec)
@@ -95,28 +98,42 @@ class RemoteBackend:
             if missing:
                 # The manifest claims these seeds; with no image for them it would misdescribe the run.
                 raise BackendError(f"remote service returned no image for requested seed(s) {missing}")
-            # Only a fully validated response touches out_dir. A write that fails partway
-            # deletes what it already wrote, so a failed run leaves no orphan image and no manifest.
+            # Only a fully validated response touches out_dir, and only once every file is written: the images and
+            # the manifest go to a staging dir first, then move into place. A failure before that leaves out_dir as
+            # it was, so an earlier run's file of the same name is neither overwritten nor deleted; cleanup removes
+            # only the files this call created.
+            staging = Path(tempfile.mkdtemp(prefix=".remote-staging-", dir=out_dir))
+            moves: list[tuple[Path, Path]] = []
             for img, data in decoded:
                 path = Path(img.path)
-                written.append(path)
                 try:
-                    path.write_bytes(data)
+                    (staging / path.name).write_bytes(data)
                 except OSError as exc:
                     raise BackendError(f"could not write remote image {img.image_id!r}: {exc}") from exc
+                moves.append((staging / path.name, path))
+            write_manifest(staging, manifest)
+            moves.append((staging / MANIFEST_NAME, out_dir / MANIFEST_NAME))
+            for src, dest in moves:
+                existed = dest.exists()
+                try:
+                    os.replace(src, dest)
+                except OSError as exc:
+                    raise BackendError(f"could not move {dest.name} into {out_dir}: {exc}") from exc
+                if not existed:
+                    created.append(dest)
+            for img in images:
                 emit(ProgressEvent(run_id=spec.run_id, type="image", seed=img.seed, image_id=img.image_id))
-            manifest_path = out_dir / MANIFEST_NAME
-            write_manifest(out_dir, manifest)
         except Exception as exc:
             # Any failure, not only a BackendError (a progress sink that raises mid-run, say): a failed run leaves
-            # no orphan image and no manifest, and the original error propagates.
-            for path in written:
+            # no orphan image and no manifest of its own, and the original error propagates.
+            for path in created:
                 path.unlink(missing_ok=True)
-            if manifest_path is not None:
-                manifest_path.unlink(missing_ok=True)
             with contextlib.suppress(Exception):
                 emit(ProgressEvent(run_id=spec.run_id, type="error", message=str(exc)))
             raise
+        finally:
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
 
         emit(ProgressEvent(run_id=spec.run_id, type="done", completed=total, total=total))
         return GenResult(manifest=manifest, images=images)

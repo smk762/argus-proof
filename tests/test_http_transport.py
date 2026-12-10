@@ -117,3 +117,28 @@ def test_a_live_cross_origin_redirect_does_not_carry_the_bearer_token() -> None:
             server.shutdown()
             server.server_close()
     assert seen == [None]
+
+
+@pytest.mark.parametrize("path", ["@evil.test/x", ".evil.test/x", ":8443/x", "x"])
+def test_a_path_that_would_change_the_host_is_refused(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(http_mod._OPENER, "open", lambda req, **kw: opened.append(req.full_url))
+    transport = UrllibTransport("https://api.example", headers={"Authorization": "Bearer s3cret"})
+    with pytest.raises(BackendError, match="would leave"):
+        transport.get_bytes(path)
+    assert opened == []
+
+
+def test_a_path_under_the_base_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
+    opened: list[str] = []
+
+    def fake_open(req: urllib.request.Request, **kw: object) -> io.BytesIO:
+        opened.append(req.full_url)
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr(http_mod._OPENER, "open", fake_open)
+    transport = UrllibTransport("https://api.example:8443/v1/")
+    assert transport.get_json("/view?filename=a@b.png&x=//y") == {}
+    assert opened == ["https://api.example:8443/v1/view?filename=a@b.png&x=//y"]
