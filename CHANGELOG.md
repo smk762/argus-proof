@@ -83,6 +83,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The `-score` image scores identity on the GPU, and CLIP scoring no longer crashes the pass** (#109). Its
+  `onnxruntime-gpu` is a CUDA 12 build beside torch's CUDA 13 libraries and couldn't load `libcurand.so.10`, so
+  InsightFace silently ran on CPU; the image now installs `onnxruntime-gpu[cuda,cudnn]`, whose CUDA 12 libraries load
+  beside torch's. And transformers 5 returns an output object from CLIP's `get_image_features`, which torchmetrics'
+  `CLIPScore` calls `.norm` on: `clip_score` raised and took the whole scoring pass with it (0.8.0's `-score` image
+  resolves transformers 5). Proof now computes CLIP score itself from `CLIPModel`'s `image_embeds` / `text_embeds` (the
+  same `100·max(cos, 0)`; equal to `CLIPScore` to four decimals on transformers 4), and no longer depends on
+  torchmetrics. `scripts/check_scorers.py`, the image build's smoke test, now fails on either: a library the CUDA
+  provider links that no `nvidia-*` package provides (read with `ldd`, no GPU needed), and a `CLIPModel` that returns no
+  `image_embeds` / `text_embeds` tensors. The `score` lease is 2500 MiB, the whole pass's measured 1872 MiB peak on an
+  RTX 3090 rounded up (was 3500, partly estimated).
+
 - Moderation: a detector that returns a non-mapping or a non-numeric score is recorded as that detector's failure,
   as an exception is, rather than aborting the whole pass (audit).
 - `check-static` (hosted demo) finds a recording-container path (`/data/`, `/models/`, `/srv/`, `/mnt/`) in any

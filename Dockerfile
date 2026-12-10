@@ -50,7 +50,12 @@ ARG EXTRAS="server,cli"
 # 1 swaps onnxruntime for onnxruntime-gpu, so InsightFace (identity) runs on CUDA.
 # No CUDA base image is needed: PyPI's Linux torch wheels bring the CUDA runtime
 # as nvidia-* packages, which onnxruntime-gpu loads too (the identity scorer calls
-# onnxruntime.preload_dlls()). Without a GPU, both fall back to CPU.
+# onnxruntime.preload_dlls()). torch's are CUDA 13 and onnxruntime-gpu's build is
+# CUDA 12: its [cuda,cudnn] extra adds the CUDA 12 libraries it needs beside them
+# (curand 10 is the one torch lacks; the sonames differ, so both load), or
+# InsightFace silently ran on CPU (#109). scripts/check_scorers.py fails the build's
+# smoke test when a library the CUDA provider links is missing. Without a GPU, both
+# fall back to CPU.
 ARG ORT_GPU=0
 # pyiqa (in [score]) depends on opencv-python, the GUI build, whose cv2 needs
 # libxcb/libGL that slim lacks. The install below swaps it for the same version of
@@ -68,7 +73,7 @@ RUN --mount=type=bind,from=build,source=/dist,target=/dist \
     && uv pip install --system --no-cache "certifi>=2026.10.19" "argus-proof[${EXTRAS}] @ file://${wheel}" pillow imagehash \
     && if [ "$ORT_GPU" = 1 ]; then \
         uv pip uninstall --system onnxruntime \
-        && uv pip install --system --no-cache "onnxruntime-gpu>=1.19"; \
+        && uv pip install --system --no-cache "onnxruntime-gpu[cuda,cudnn]>=1.21"; \
     fi \
     && cv=$(uv pip show --system opencv-python 2>/dev/null | sed -n 's/^Version: //p') \
     && if [ -n "$cv" ]; then \

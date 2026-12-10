@@ -115,32 +115,42 @@ class ModelScorer:
 
 
 class ClipScoreModel:
-    """Prompt adherence via torchmetrics ``CLIPScore`` (raw ≈ ``100·max(cos,0)``)."""
+    """Prompt adherence: CLIP score, ``100·max(cos(image, prompt), 0)`` (raw ≈ torchmetrics' ``CLIPScore``).
+
+    Computed from ``CLIPModel``'s forward ``image_embeds`` / ``text_embeds``, which are tensors in transformers 4 and
+    5 alike. torchmetrics' ``CLIPScore`` (proof's scorer through 0.8) calls ``.norm`` on ``get_image_features``, which
+    transformers 5 made an output object, so clip_score raised and failed the whole scoring pass (#109).
+    """
 
     name = "clip-score"
+    # CLIP's text encoder reads at most 77 tokens; a longer prompt is cut there, as CLIPScore did.
+    MAX_TOKENS = 77
 
     def __init__(self, clip_model: str = "openai/clip-vit-base-patch16") -> None:
         self.clip_model = clip_model
-        self._metric = None
+        self._metric = None  # (CLIPModel, CLIPProcessor) once loaded
 
     def is_available(self) -> bool:
-        return module_available("torch", "torchmetrics", "PIL", "numpy")
+        return module_available("torch", "transformers", "PIL", "numpy")
 
     def unload(self) -> None:
         self._metric = None
 
     def _load(self):  # noqa: ANN202
         if self._metric is None:
-            from torchmetrics.multimodal.clip_score import CLIPScore
+            from transformers import CLIPModel, CLIPProcessor
 
-            self._metric = CLIPScore(model_name_or_path=self.clip_model)
+            self._metric = (
+                CLIPModel.from_pretrained(self.clip_model).eval(),
+                CLIPProcessor.from_pretrained(self.clip_model),
+            )
         return self._metric
 
     def weight_refs(self) -> list[ModelRef]:
         """The CLIP checkpoint's weights file pinned by SHA256; empty before a load.
 
-        torchmetrics loads the checkpoint through ``transformers``, so this is the
-        local directory's or the Hugging Face cache's copy (never downloaded here).
+        The checkpoint loads through ``transformers``, so this is the local
+        directory's or the Hugging Face cache's copy (never downloaded here).
         """
         if self._metric is None:
             return []
@@ -151,16 +161,25 @@ class ClipScoreModel:
         return [pin_file(f"{self.clip_model}/{path.name}", path)]
 
     def score(self, image_path: Path, ctx: ScoreContext) -> float | None:
-        import numpy as np
         import torch
         from PIL import Image
 
+        model, processor = self._load()
         with Image.open(image_path) as im:
-            arr = np.array(im.convert("RGB"))
-        tensor = torch.from_numpy(arr).permute(2, 0, 1)  # HWC uint8 -> CHW
-        metric = self._load()
-        metric.reset()  # CLIPScore accumulates state; reset so this is a per-image score, not a running mean
-        return float(metric(tensor, ctx.prompt))
+            image = im.convert("RGB")
+        inputs = processor(
+            text=[ctx.prompt],
+            images=image,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=self.MAX_TOKENS,
+        )
+        with torch.no_grad():
+            out = model(**inputs)
+        image_emb = out.image_embeds / out.image_embeds.norm(dim=-1, keepdim=True)
+        text_emb = out.text_embeds / out.text_embeds.norm(dim=-1, keepdim=True)
+        return max(100.0 * float((image_emb * text_emb).sum(dim=-1)[0]), 0.0)
 
 
 class PyiqaModel:

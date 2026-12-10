@@ -51,7 +51,6 @@ score = [
     "insightface>=0.7",
     "onnxruntime>=1.16",
     "torch>=2.0",
-    "torchmetrics>=1.0",
     "transformers>=4.38",
     "pyiqa>=0.1.16",
 ]
