@@ -206,6 +206,9 @@ class PolicyModerator:
         for detector in detectors:  # already filtered to the available ones (probed once per run)
             try:
                 scores = getattr(detector, method)(item)
+                # Parsed inside the guard: a non-mapping or a non-numeric score is this detector's failure, not
+                # an error that aborts the pass.
+                parsed = None if scores is None else {category: float(prob) for category, prob in scores.items()}
             except (NotImplementedError, ModerationError):
                 # A stubbed model call, or one that can't load / be read (a gated checkpoint
                 # with no HF_TOKEN), must fail loud, not read as all-safe — a silent
@@ -214,12 +217,11 @@ class PolicyModerator:
             except Exception as exc:  # noqa: BLE001 - one flaky detector must not abort the whole run
                 failures.append(f"{getattr(detector, 'name', type(detector).__name__)}: {exc!r}")
                 continue
-            if scores is None:
+            if parsed is None:
                 # No verdict at all. A safe verdict is {}, so None must not read as one.
                 failures.append(f"{getattr(detector, 'name', type(detector).__name__)}: returned no verdict")
                 continue
-            for category, prob in scores.items():
-                prob_f = float(prob)
+            for category, prob_f in parsed.items():
                 # Bound out-of-[0,1] output; a non-finite score is a detector bug, so treat it
                 # as maximally unsafe (fail-safe) rather than let NaN read as 0.0/safe.
                 clamped = clamp01(prob_f) if math.isfinite(prob_f) else 1.0
