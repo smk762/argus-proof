@@ -38,3 +38,15 @@ one by one; its brief says how to record the guard.
 World-model constraints (ownership, boundaries, scan branch `dev`) win over guesswork.
 Full flow: ai-code-auditor `AGENTS.md`.
 <!-- ai-audit:agent-packs:end -->
+
+## Testing
+
+```bash
+make install   # venv + editable install with the dev, server and cli extras
+make test      # uv run --no-sync pytest --tb=short -q
+make lint      # ruff check + format check
+cd web && npm ci && npm test   # the hosted demo (vitest)
+```
+
+After a `models.py` change, `argus-proof schema` regenerates `schema/proof-wire.schema.json`; CI runs
+`argus-proof schema --check`.
