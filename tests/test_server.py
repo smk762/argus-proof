@@ -203,6 +203,48 @@ def test_explicit_cors_origins_echo_with_credentials(tmp_path) -> None:  # noqa:
     assert "access-control-allow-origin" not in other.headers
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [{}, {"cors": True}, {"cors_allow_any": True}, {"cors": True, "cors_origins": ["http://studio.local"]}],
+    ids=["no-cors", "cors", "cors-any", "named"],
+)
+def test_a_cross_site_write_is_refused_whatever_the_cors_setting(tmp_path, kwargs) -> None:  # noqa: ANN001
+    """CORS is not a write boundary: a form POST needs no preflight, so any page a user visits could start a GPU run
+    on a proof it can reach. A write from an untrusted Origin is a 403 before the route runs."""
+    app = TestClient(create_app(reports_dir=str(tmp_path), **kwargs))
+    resp = app.post("/run/stream", data={"x": "1"}, headers={"Origin": "https://evil.example"})
+    assert resp.status_code == 403
+    assert "cross-site" in resp.json()["detail"]
+
+
+def test_trusted_writes_reach_the_route(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """No Origin (curl, the CLI), a named CORS origin, localhost studio under --cors, and a page this host serves from
+    an IP literal or a PROOF_TRUSTED_HOSTS name all get past the guard (422: the empty body, not the guard)."""
+    monkeypatch.setenv("PROOF_TRUSTED_HOSTS", "proof.lan")
+    app = TestClient(create_app(reports_dir=str(tmp_path), cors=True, cors_origins=["http://studio.local"]))
+    for headers in (
+        {},
+        {"Origin": "http://studio.local"},
+        {"Origin": "http://localhost:3000"},
+        {"Origin": "http://10.0.0.5:8104", "Host": "10.0.0.5:8104"},
+        {"Origin": "http://proof.lan:8104", "Host": "proof.lan:8104"},
+    ):
+        assert app.post("/run/stream", json={}, headers=headers).status_code == 422, headers
+
+
+def test_a_same_host_page_on_an_untrusted_name_is_refused(tmp_path) -> None:  # noqa: ANN001
+    """DNS rebinding sends the attacker's name as both Origin and Host: a name must be listed to be trusted."""
+    app = TestClient(create_app(reports_dir=str(tmp_path)))
+    headers = {"Origin": "http://rebind.example:8104", "Host": "rebind.example:8104"}
+    assert app.post("/run/stream", json={}, headers=headers).status_code == 403
+
+
+def test_the_wildcard_opens_reads_not_writes(tmp_path) -> None:  # noqa: ANN001
+    app = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True))
+    assert app.get("/health", headers={"Origin": "https://anyone.example"}).status_code == 200
+    assert app.post("/run/stream", json={}, headers={"Origin": "https://anyone.example"}).status_code == 403
+
+
 def test_put_get_and_list_report(report_client: TestClient) -> None:
     put = report_client.put("/report/run-1", json=_report("run-1"))
     assert put.status_code == 200

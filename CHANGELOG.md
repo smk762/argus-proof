@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `serve --cors` allows the localhost argus-studio frontend (`:3000`), not every origin. Name more origins with
   `--cors-origin` (repeatable) or `PROOF_CORS_ORIGINS`; `--cors-any` keeps the credential-less wildcard for a public
   read-only demo. A host that relied on `--cors` allowing any origin needs one of those now.
+- A write (`POST`, `PUT`, `DELETE`, …) from a browser on an untrusted origin is a 403, whatever the CORS setting
+  (argus-cortex `cross_site_refuse`, as curator does): CORS hides only the reply, and a form POST needs no
+  preflight, so any page a user visited could start a GPU run. Trusted: no `Origin` (curl, the CLI, a server), a
+  CORS origin `--cors` allows or names, and a page served from this same host when that host is an IP literal,
+  `localhost` or listed in `PROOF_TRUSTED_HOSTS` (comma-separated DNS names). `--cors-any` opens reads only. A studio
+  on another origin that writes to proof needs that origin named with `--cors-origin` / `PROOF_CORS_ORIGINS`.
 
 ### Added
 
