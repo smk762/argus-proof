@@ -21,12 +21,18 @@ import { pathToFileURL } from "node:url";
 
 import { denylistFromEnv, opsecHits } from "./opsec.mjs";
 
-const list = (dir) =>
-  existsSync(dir)
-    ? readdirSync(dir, { withFileTypes: true, recursive: true })
-        .filter((e) => e.isFile())
-        .map((e) => join(e.parentPath, e.name))
-    : [];
+const list = (dir) => {
+  if (!existsSync(dir)) return [];
+  const entries = readdirSync(dir, { withFileTypes: true, recursive: true });
+  // A symlink is not a file to Dirent, and readdir does not walk a symlinked directory, so the
+  // opsec and size checks would miss it while the host still publishes the target.
+  const links = entries.filter((e) => e.isSymbolicLink());
+  if (links.length) {
+    const names = links.map((e) => join(e.parentPath, e.name));
+    throw new Error(`symlink in the export: ${names.join(", ")}`);
+  }
+  return entries.filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+};
 
 // Quote-aware: a ">" inside a quoted attribute value doesn't end the tag. A quote with no closing one after it reads as
 // text. Each quote is either the start of a quoted value or a lone one, never both, so an unterminated tag with many
@@ -292,7 +298,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error(`check-static: ${error.message}`);
     process.exit(1);
   }
-  const { problems, files, total } = checkExport(process.argv[2] ?? "out", denylist);
+  const { problems, files, total } = (() => {
+    try {
+      return checkExport(process.argv[2] ?? "out", denylist);
+    } catch (error) {
+      console.error(`check-static: ${error.message}`);
+      process.exit(1);
+    }
+  })();
   if (problems.length) {
     console.error(`check-static: ${problems.length} problem(s)\n  ${problems.join("\n  ")}`);
     process.exit(1);
