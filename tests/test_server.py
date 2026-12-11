@@ -386,6 +386,49 @@ def test_list_exports(suite_client: TestClient) -> None:
     assert body["exports"] == [{"name": "rufina", "n_rows": 1, "has_references": True}]
 
 
+def test_export_reads_stay_off_the_event_loop(suite_client: TestClient, monkeypatch) -> None:  # noqa: ANN001
+    """Listing exports and resolving one for a run read the disk off the event loop
+    (audit pack-argus-proof-4f6851a20b)."""
+    import asyncio
+    from pathlib import Path
+
+    import argus_proof.grid as grid
+
+    def on_loop() -> bool:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        return True
+
+    real_read = Path.read_text
+    saw: list[bool] = []
+
+    def read_text(self, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+        if self.name == "manifest.jsonl":
+            saw.append(on_loop())
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert suite_client.get("/exports").status_code == 200
+    assert saw and not any(saw)
+
+    real_prompts = grid.read_export_prompts
+
+    def prompts(export_dir: Path) -> list[str]:
+        saw.append(on_loop())
+        return real_prompts(export_dir)
+
+    monkeypatch.setattr(grid, "read_export_prompts", prompts)
+    _fake_backend(monkeypatch)
+    frames = _stream_frames(
+        suite_client,
+        {"lora": "subject.safetensors", "base_checkpoint": "sdxl.safetensors", "export": "rufina", "seeds": [1]},
+    )
+    assert frames[-1]["type"] == "complete"
+    assert not any(saw)
+
+
 def test_list_exports_unconfigured_is_empty(report_client: TestClient, monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.delenv("ARGUS_PROOF_EXPORTS_DIR", raising=False)
     assert report_client.get("/exports").json() == {"exports": []}
