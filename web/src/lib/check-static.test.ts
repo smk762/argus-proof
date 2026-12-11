@@ -1,7 +1,7 @@
 // scripts/check-static.mjs is the last gate before the hosted demo is published. Each case builds a small export and
 // runs the script on it as `npm run build` does: a cross-origin load or a private path it lets through ships.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,11 @@ const POLICY = "default-src 'self'; script-src 'self' 'sha256-AAAA'";
 const CSP = `<meta http-equiv="Content-Security-Policy" content="${POLICY}"/>`;
 
 /** Runs the check over a minimal export (one page holding *body*, _headers, an empty tape) plus *extra* files. */
-function check(body = "", extra: Record<string, string | Buffer> = {}): { ok: boolean; output: string } {
+function check(
+  body = "",
+  extra: Record<string, string | Buffer> = {},
+  after?: (out: string) => void,
+): { ok: boolean; output: string } {
   const out = mkdtempSync(join(tmpdir(), "proof-export-"));
   const files: Record<string, string> = {
     "index.html": `<html><head>${CSP}</head><body>${body}</body></html>`,
@@ -25,6 +29,7 @@ function check(body = "", extra: Record<string, string | Buffer> = {}): { ok: bo
     mkdirSync(dirname(join(out, name)), { recursive: true });
     writeFileSync(join(out, name), text);
   }
+  after?.(out);
   const run = spawnSync(process.execPath, [SCRIPT, out], {
     env: { ...process.env, OPSEC_DENYLIST: "", OPSEC_NO_DENYLIST: "1" },
     encoding: "utf8",
@@ -36,6 +41,15 @@ function check(body = "", extra: Record<string, string | Buffer> = {}): { ok: bo
 describe("check-static", () => {
   it("passes a clean export", () => {
     expect(check('<img src="/tape/a.webp" srcset="/a.webp 1x, /b.webp 2x">')).toMatchObject({ ok: true });
+  });
+
+  it("refuses a symlink in the export", () => {
+    // audit pack-argus-proof-6045622f95: Dirent.isFile() is false for a symlink, so the scan never saw it.
+    const outside = mkdtempSync(join(tmpdir(), "proof-secret-"));
+    writeFileSync(join(outside, "secret.txt"), "not in the export");
+    const result = check("", {}, (out) => symlinkSync(join(outside, "secret.txt"), join(out, "linked.txt")));
+    expect(result.ok).toBe(false);
+    expect(result.output).toMatch(/symlink/);
   });
 
   it.each([
