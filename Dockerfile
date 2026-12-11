@@ -95,5 +95,6 @@ ENV HOME=/home/proof
 USER proof
 
 EXPOSE 8104
-CMD ["argus-proof", "serve", "--port", "8104", "--cors"]
+# serve binds loopback unless told otherwise; the published port needs every interface.
+CMD ["argus-proof", "serve", "--host", "0.0.0.0", "--port", "8104", "--cors"]
 

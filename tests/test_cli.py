@@ -12,6 +12,19 @@ from argus_proof.models import AggregateScores, EvalReport, MetricScores, Verdic
 runner = CliRunner()
 
 
+def test_serve_binds_loopback_unless_a_host_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+
+    bound: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda application, **kw: bound.update(kw))
+    monkeypatch.setattr("argus_proof.server.create_app", lambda **kw: object())
+    plain = runner.invoke(app, ["serve", "--port", "9"])
+    assert plain.exit_code == 0 and bound["host"] == "127.0.0.1"
+    bound.clear()
+    wider = runner.invoke(app, ["serve", "--port", "9", "--host", "0.0.0.0"])
+    assert wider.exit_code == 0 and bound["host"] == "0.0.0.0"
+
+
 def test_help_lists_verbs() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
