@@ -740,7 +740,11 @@ def schema(
 @app.command()
 def serve(
     port: int = Option(8104, "--port", "-p", help="Port to listen on"),
-    host: str = Option("0.0.0.0", "--host", help="Host to bind to"),
+    host: str = Option(
+        "127.0.0.1",
+        "--host",
+        help="Host to bind to. Loopback by default, so the studio frontend reaches it locally; pass an address to listen wider.",
+    ),
     cors: bool = Option(False, "--cors", help="Enable CORS for the localhost studio frontend (:3000)"),
     cors_origin: list[str] = Option(
         [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or PROOF_CORS_ORIGINS)"
