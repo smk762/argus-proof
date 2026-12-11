@@ -198,6 +198,21 @@ def test_metric_means_ignore_none() -> None:
     assert report.aggregate.means.identity == 0.8  # mean of the one present value
 
 
+def test_an_empty_run_fails_even_when_the_pass_rate_threshold_is_zero() -> None:
+    # audit pack-argus-proof-4c3a85d6ab: pass_rate 0.0 meets a threshold of 0.0, so a run with
+    # no groups would otherwise be a vacuous pass.
+    from argus_proof.models import AggregateScores
+    from argus_proof.scoring.summary import build_verdict
+
+    verdict = build_verdict(
+        AggregateScores(n_images=0, n_groups=0, n_passed=0, pass_rate=0.0),
+        GateConfig(run_pass_rate=0.0),
+    )
+    assert verdict.passed is False
+    assert verdict.pending is False
+    assert "failed" in verdict.reasons[0]
+
+
 def test_run_verdict_uses_pass_rate_threshold() -> None:
     images = [img(f"run-1-{i}", i) for i in range(1, 5)]
     scorer = FakeScorer("aesthetic", {"run-1-1": 0.9, "run-1-2": 0.9, "run-1-3": 0.9, "run-1-4": 0.1})

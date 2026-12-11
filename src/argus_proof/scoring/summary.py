@@ -73,12 +73,13 @@ def rating_counts(rows: list[ImageScores]) -> dict[ContentRating, int] | None:
 def build_verdict(aggregate: AggregateScores, gate: GateConfig) -> Verdict:
     """The run verdict from its aggregate.
 
-    ``passed`` = the passed groups alone clear ``run_pass_rate``. ``pending`` =
-    it hasn't cleared yet, but if every un-reviewed group ends up passing it could
-    — so it's "awaiting review", not "failed".
+    ``passed`` = at least one group was scored and those that passed clear
+    ``run_pass_rate``. An empty run is a failure, including when the threshold is
+    0. ``pending`` = it hasn't cleared yet, but if every un-reviewed group ends up
+    passing it could — so it's "awaiting review", not "failed".
     """
     n_groups = aggregate.n_groups or 0
-    passed = aggregate.pass_rate >= gate.run_pass_rate
+    passed = n_groups > 0 and aggregate.pass_rate >= gate.run_pass_rate
     best_case = (aggregate.n_passed + aggregate.n_needs_hitl) / n_groups if n_groups else 0.0
     pending = not passed and aggregate.n_needs_hitl > 0 and best_case >= gate.run_pass_rate
     status = "passed" if passed else ("pending review" if pending else "failed")
