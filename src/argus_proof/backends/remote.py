@@ -86,7 +86,9 @@ class RemoteBackend:
         emit(ProgressEvent(run_id=spec.run_id, type="start", total=total))
 
         created: list[Path] = []
+        replaced: list[tuple[Path, Path]] = []
         staging: Path | None = None
+        backups: Path | None = None
         try:
             resp = self.transport.post_json("/generate", {"spec": spec.model_dump(mode="json")})
             manifest = self._parse_manifest(resp, spec)
@@ -99,9 +101,9 @@ class RemoteBackend:
                 # The manifest claims these seeds; with no image for them it would misdescribe the run.
                 raise BackendError(f"remote service returned no image for requested seed(s) {missing}")
             # Only a fully validated response touches out_dir, and only once every file is written: the images and
-            # the manifest go to a staging dir first, then move into place. A failure before that leaves out_dir as
-            # it was, so an earlier run's file of the same name is neither overwritten nor deleted; cleanup removes
-            # only the files this call created.
+            # the manifest go to a staging dir first, then move into place. An existing destination is moved aside
+            # first and put back if a later move fails, so an earlier run's file is neither left overwritten nor
+            # deleted; cleanup removes only the files this call created.
             staging = Path(tempfile.mkdtemp(prefix=".remote-staging-", dir=out_dir))
             moves: list[tuple[Path, Path]] = []
             for img, data in decoded:
@@ -116,6 +118,12 @@ class RemoteBackend:
             for src, dest in moves:
                 existed = dest.exists()
                 try:
+                    if existed:
+                        if backups is None:
+                            backups = Path(tempfile.mkdtemp(prefix=".remote-backup-", dir=out_dir))
+                        held = backups / dest.name
+                        os.replace(dest, held)
+                        replaced.append((held, dest))
                     os.replace(src, dest)
                 except OSError as exc:
                     raise BackendError(f"could not move {dest.name} into {out_dir}: {exc}") from exc
@@ -123,17 +131,24 @@ class RemoteBackend:
                     created.append(dest)
             for img in images:
                 emit(ProgressEvent(run_id=spec.run_id, type="image", seed=img.seed, image_id=img.image_id))
+            replaced.clear()
         except Exception as exc:
             # Any failure, not only a BackendError (a progress sink that raises mid-run, say): a failed run leaves
-            # no orphan image and no manifest of its own, and the original error propagates.
+            # no orphan image and no manifest of its own, and the original error propagates. Destinations this call
+            # already replaced go back to the bytes moved aside before the replace.
             for path in created:
                 path.unlink(missing_ok=True)
+            for held, dest in reversed(replaced):
+                os.replace(held, dest)
+            replaced.clear()
             with contextlib.suppress(Exception):
                 emit(ProgressEvent(run_id=spec.run_id, type="error", message=str(exc)))
             raise
         finally:
             if staging is not None:
                 shutil.rmtree(staging, ignore_errors=True)
+            if backups is not None and not replaced:
+                shutil.rmtree(backups, ignore_errors=True)
 
         emit(ProgressEvent(run_id=spec.run_id, type="done", completed=total, total=total))
         return GenResult(manifest=manifest, images=images)

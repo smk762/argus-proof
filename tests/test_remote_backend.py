@@ -290,3 +290,29 @@ def test_a_failed_run_leaves_an_earlier_runs_files_as_they_were(
     assert (out / "run-1-1.png").read_bytes() == b"earlier image"
     assert (out / "manifest.json").read_text() == "earlier manifest"
     assert sorted(p.name for p in out.iterdir()) == ["manifest.json", "run-1-1.png"]
+
+
+def test_a_failed_move_restores_destinations_an_earlier_move_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once a move has replaced an earlier run's file, a later move failing must put that file back
+    (audit pack-argus-proof-29f21c3afb)."""
+    import os
+
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "run-1-1.png").write_bytes(b"earlier image")
+    (out / "manifest.json").write_text("earlier manifest")
+    real = os.replace
+
+    def fail_manifest_publish(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        if Path(dst).name == "manifest.json" and ".remote-staging-" in Path(src).parent.name:
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_manifest_publish)
+    with pytest.raises(BackendError, match="disk full"):
+        RemoteBackend("http://svc", transport=FakeTransport()).generate(_spec([1]), out)
+    assert (out / "run-1-1.png").read_bytes() == b"earlier image"
+    assert (out / "manifest.json").read_text() == "earlier manifest"
+    assert sorted(p.name for p in out.iterdir()) == ["manifest.json", "run-1-1.png"]
