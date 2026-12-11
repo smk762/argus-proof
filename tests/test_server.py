@@ -188,10 +188,22 @@ def test_any_origin_is_an_opt_in_without_credentials(tmp_path) -> None:  # noqa:
 
 
 def test_wildcard_cors_does_not_let_any_site_send_credentialed_writes(tmp_path) -> None:  # noqa: ANN001
+    """Wildcard CORS is actually installed, and a foreign origin still cannot purge
+    (audit pack-argus-proof-5434e48957)."""
     app = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True, devmode=True))
-    headers = {"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}
-    preflight = app.options("/purge", headers=headers)
+    origin = "https://evil.example"
+    preflight = app.options(
+        "/purge",
+        headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
+    )
+    # The preflight has to show the wildcard policy. An absent credentials header alone
+    # would also pass if CORS were not installed.
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == "*"
     assert preflight.headers.get("access-control-allow-credentials") != "true"
+    write = app.post("/purge", json={"confirm": "purge"}, headers={"Origin": origin})
+    assert write.status_code == 403
+    assert write.headers.get("access-control-allow-credentials") != "true"
 
 
 def test_explicit_cors_origins_echo_with_credentials(tmp_path) -> None:  # noqa: ANN001
