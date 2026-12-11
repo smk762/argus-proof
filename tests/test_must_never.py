@@ -299,10 +299,14 @@ def test_the_runtime_stage_check_catches_every_way_in() -> None:
 def _weight_fetches(text: str) -> list[str]:
     """The banned names a Dockerfile spells, in its raw text or in its instructions as Docker runs them: continuation
     lines joined (``hf \\`` then ``download``), whitespace runs collapsed and shell quotes dropped (``"hug""gingface"``)
-    (audit pack-argus-proof-98467e4c68)."""
+    (audit pack-argus-proof-98467e4c68). A backslash before any other character is a shell escape (``hug\\gingface``,
+    ``hf\\ download``), and ``${IFS}`` / ``${}`` are removed so they cannot split a banned name
+    (pack-argus-proof-5fb9039cff)."""
     banned = ("huggingface", "hf_hub", "snapshot_download", "hf download", "llama", "nudenet", *WEIGHT_SUFFIXES)
     instructions = " ".join(line for _, _, lines in _dockerfile_stages(text) for line in lines)
-    normalised = re.sub(r"\s+", " ", re.sub(r"[\"']", "", instructions)).lower()
+    unescaped = re.sub(r"\\(.)", r"\1", instructions)
+    deobf = re.sub(r"\$\{(?:IFS)?\}", "", unescaped)
+    normalised = re.sub(r"\s+", " ", re.sub(r"[\"']", "", deobf)).lower()
     return [b for b in banned if b in text.lower() or b in normalised]
 
 
@@ -312,6 +316,10 @@ def test_a_split_or_quoted_weight_fetch_is_caught() -> None:
         "FROM python:3.11-slim\r\nRUN hf \\\r\n download meta/x\r\n",
         'FROM python:3.11-slim\nRUN pip install "hug""gingface_hub"\n',
         "FROM python:3.11-slim\nRUN python -c 'import hf_''hub'\n",
+        "FROM python:3.11-slim\nRUN hug\\gingface\n",
+        "FROM python:3.11-slim\nRUN hf\\ download meta/x\n",
+        "FROM python:3.11-slim\nRUN hug${IFS}gingface\n",
+        "FROM python:3.11-slim\nRUN $'huggingface'\n",
     ):
         assert _weight_fetches(text) != [], text
     assert _weight_fetches("FROM python:3.11-slim\nRUN pip install pillow\n") == []
