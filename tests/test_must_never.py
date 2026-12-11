@@ -321,7 +321,8 @@ def _final_stage_user_problem(text: str) -> str | None:
     """Why the image would run as root, or None. USER does not carry across FROM, so only the final stage counts
     (audit pack-argus-proof-77a315c79e); a USER separated by a tab counts too (pack-argus-proof-3e3960c5cb); and the
     useradd that creates the user with uid 1000 must be a RUN of that stage, not a comment or another stage
-    (pack-argus-proof-dcfd160a4c). Comments are already dropped and continuations joined (CRLF too)."""
+    (pack-argus-proof-dcfd160a4c). The short ``-u 1000`` form counts, and the username has to be that RUN's last
+    operand (pack-argus-proof-5b1e25593a). Comments are already dropped and continuations joined (CRLF too)."""
     stages = _dockerfile_stages(text)
     final = stages[-1][2] if stages else []
     users = [m.group(1).strip() for line in final if (m := re.match(r"USER\s+(\S.*)", line, re.IGNORECASE))]
@@ -332,7 +333,10 @@ def _final_stage_user_problem(text: str) -> str | None:
         return f"the final stage's USER is {user}"
     name = re.escape(user.split(":", 1)[0])
     runs = [line for line in final if re.match(r"RUN\s", line, re.IGNORECASE)]
-    if not any(re.search(r"\buseradd\b.*--uid[ =]1000\b.*\b" + name + r"\b", line) for line in runs):
+    created = re.compile(r"\buseradd\b.*(?:--uid[ =]|-u\s+)1000\b.*\s" + name + r"\s*$")
+    # The username is useradd's own last operand. A later command in the same RUN (``&& mkdir``) must not hide it,
+    # and a name that only appears earlier in the useradd (``proof --shell /bin/sh``) does not count.
+    if not any(created.search(part.strip()) for line in runs for part in re.split(r"\s*(?:&&|;)\s*", line)):
         return f"no RUN in the final stage creates {user} with uid 1000"
     return None
 
@@ -356,11 +360,15 @@ def test_a_root_runtime_user_is_caught_however_it_is_spelled() -> None:
         ok + "user 0:0\n",
         "FROM python:3.11-slim\n# RUN useradd --uid 1000 proof\nUSER proof\n",  # a commented-out useradd
         'FROM python:3.11-slim\nLABEL note="useradd --uid 1000 proof"\nUSER proof\n',  # not a RUN
+        # The username is not the last operand, so this did not create USER proof.
+        "FROM python:3.11-slim\nRUN useradd --uid 1000 proof --shell /bin/sh\nUSER proof\n",
     ):
         assert _final_stage_user_problem(bad) is not None, bad
     # A useradd split over continuation lines, CRLF included, still counts.
     split = "FROM python:3.11-slim\r\nRUN useradd \\\r\n  --uid 1000 proof\r\nUSER proof\r\n"
     assert _final_stage_user_problem(split) is None
+    short = "FROM python:3.11-slim\nRUN useradd -u 1000 proof\nUSER proof\n"
+    assert _final_stage_user_problem(short) is None
 
 
 def _missing_citations(text: str) -> list[str]:
