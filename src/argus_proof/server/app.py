@@ -479,8 +479,11 @@ def create_app(
     )
 
     @app.get("/exports")
-    async def list_exports() -> dict[str, list[dict]]:
-        """Curator export dirs (containing manifest.jsonl) available to evaluate against."""
+    def list_exports() -> dict[str, list[dict]]:
+        """Curator export dirs (containing manifest.jsonl) available to evaluate against.
+
+        Sync ``def`` so FastAPI runs the manifest reads in a threadpool, off the event loop.
+        """
         root = _exports_root()
         if root is None or not root.is_dir():
             return {"exports": []}
@@ -605,27 +608,12 @@ def create_app(
             stream(), media_type="application/x-ndjson", background=BackgroundTask(release_if_unstarted)
         )
 
-    @app.post("/run/stream")
-    async def run_stream(request: RunBody) -> StreamingResponse:
-        """Generate + score + store one evaluation run, streaming NDJSON progress.
+    def _image_inputs(request: RunRequest) -> tuple[RunSpec, Path, list[Path]]:
+        """Resolve the export and claim the run.
 
-        Frames: ``start`` (total images) / ``image`` (one landed) / ``progress``
-        / ``scoring`` / ``complete`` (the stored report's summary) / ``error``,
-        each a ``RunStreamFrame`` member, built from those models so the stream
-        can't drift from the wire schema. Generation runs in a worker thread;
-        frames bridge back via a queue. A ``modality: speech`` body
-        (:class:`SpeechRunRequest`) generates a speech grid instead and ends with
-        a ``generated`` frame (#118).
+        File I/O, so ``run_stream`` calls this in a threadpool and only then opens the stream on the loop.
         """
-        if isinstance(request, SpeechRunRequest):
-            return _speech_stream(request)
-
-        from argus_proof.evaluate import (
-            backend_from_env,
-            check_held_out,
-            reference_images,
-            score_images,
-        )
+        from argus_proof.evaluate import EvaluateError, check_held_out, reference_images
         from argus_proof.grid import read_export_prompts
 
         # Resolve everything that can fail on bad input BEFORE streaming starts,
@@ -681,6 +669,29 @@ def create_app(
         )
         run_dir = _runs_root() / run_id
         _claim_run(run_id)  # 409 if this run_id is already generating or being purged
+        return spec, run_dir, references
+
+    @app.post("/run/stream")
+    async def run_stream(request: RunBody) -> StreamingResponse:
+        """Generate + score + store one evaluation run, streaming NDJSON progress.
+
+        Frames: ``start`` (total images) / ``image`` (one landed) / ``progress``
+        / ``scoring`` / ``complete`` (the stored report's summary) / ``error``,
+        each a ``RunStreamFrame`` member, built from those models so the stream
+        can't drift from the wire schema. Generation runs in a worker thread;
+        frames bridge back via a queue. A ``modality: speech`` body
+        (:class:`SpeechRunRequest`) generates a speech grid instead and ends with
+        a ``generated`` frame (#118).
+        """
+        if isinstance(request, SpeechRunRequest):
+            return _open_speech(await run_in_threadpool(_speech_inputs, request))
+
+        from argus_proof.evaluate import backend_from_env, score_images
+
+        # Export reads happen in a worker: this handler stays on the loop only to open the stream.
+        spec, run_dir, references = await run_in_threadpool(_image_inputs, request)
+
+        run_id = spec.run_id
 
         def body(emit: Callable[[dict], None], on_progress: Callable) -> None:
             backend = backend_from_env()
@@ -708,13 +719,12 @@ def create_app(
 
         return _stream_run(run_id, body)
 
-    def _speech_stream(request: SpeechRunRequest) -> StreamingResponse:
-        """``/run/stream`` for a speech run (#118): check the references, generate through argus-echo, end ``generated``.
+    def _speech_inputs(request: SpeechRunRequest) -> tuple[SpeechRunSpec, Path, Any, Any]:
+        """Read the speech exports and claim the run.
 
-        Everything that can fail on bad input or missing configuration is resolved before streaming starts, the
-        speaker-overlap check included, so it is a clean 4xx/503 and no GPU work starts.
+        File I/O, so ``run_stream`` calls this in a threadpool. ``_open_speech`` then starts the stream on the loop.
         """
-        from argus_proof.backends.echo import EchoBackend, EchoClient, EchoError
+        from argus_proof.backends.echo import EchoClient, EchoError
         from argus_proof.speech import (
             SpeakerOverlap,
             SpeechExportError,
@@ -766,13 +776,24 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         run_dir = _runs_root() / run_id
         _claim_run(run_id)  # 409 if this run_id is already generating or being purged
+        return spec, run_dir, client, speaker_check
+
+    def _open_speech(prepared: tuple[SpeechRunSpec, Path, Any, Any]) -> StreamingResponse:
+        """``/run/stream`` for a speech run (#118): generate through argus-echo and end ``generated``.
+
+        The export reads already happened in ``_speech_inputs``, so a bad export is a clean 4xx/503 and no GPU work
+        starts.
+        """
+        from argus_proof.backends.echo import EchoBackend
+
+        spec, run_dir, client, speaker_check = prepared
 
         def body(emit: Callable[[dict], None], on_progress: Callable) -> None:
             result = EchoBackend(client, priority="batch").generate(spec, run_dir, progress=on_progress)
             m = result.manifest
             emit(
                 GeneratedFrame(
-                    run_id=run_id,
+                    run_id=spec.run_id,
                     n_clips=len(m.clips),
                     engine=m.engine,
                     checkpoint=m.weights.checkpoint,
@@ -781,7 +802,7 @@ def create_app(
                 ).model_dump(mode="json")
             )
 
-        return _stream_run(run_id, body)
+        return _stream_run(spec.run_id, body)
 
     @app.post("/score")
     async def score(
