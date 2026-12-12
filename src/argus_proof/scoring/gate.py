@@ -21,7 +21,8 @@ def composite_score(metrics: MetricScores, config: GateConfig) -> float | None:
     Only metrics that both have a weight and were actually scored count, and the
     weights are renormalised over what's present — so an image missing one
     scorer isn't dragged down by a phantom zero. Returns ``None`` when nothing
-    weighted was scored (the gate then routes it to HITL).
+    weighted was scored (the gate then routes it to HITL), and NaN when a
+    weighted score is not finite (HITL as well: it is never auto-passed).
     """
     total_weight = 0.0
     acc = 0.0
@@ -32,7 +33,10 @@ def composite_score(metrics: MetricScores, config: GateConfig) -> float | None:
             total_weight += weight
     if total_weight == 0.0:
         return None
-    return acc / total_weight
+    composite = acc / total_weight
+    # A non-finite weighted score (or a sum that overflowed) is not a quality level: +inf would clear any
+    # auto_pass. NaN compares False with both ends of the band, so gate_image sends the image to review.
+    return composite if math.isfinite(composite) else math.nan
 
 
 def _hard_gate_failures(metrics: MetricScores, config: GateConfig) -> list[RejectReason]:

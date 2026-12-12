@@ -89,7 +89,7 @@ def test_a_pass_means_no_hard_gate_breach_and_a_composite_at_the_auto_pass_level
     if passed is True:
         composite = composite_score(metrics, config)
         assert not breaches
-        assert composite is not None and composite >= config.auto_pass
+        assert composite is not None and math.isfinite(composite) and composite >= config.auto_pass
         assert reasons == []
 
 
@@ -108,14 +108,16 @@ def test_a_fail_always_says_why_and_an_undecided_image_has_no_reasons(
         assert composite is None or math.isnan(composite) or config.auto_fail < composite < config.auto_pass
 
 
-@given(any_metrics, any_config, metric_names, any_weight.filter(bool))
-@example(MetricScores(identity=1.0, clip_score=1.0), GateConfig(auto_pass=0.0, auto_fail=0.0), "identity", 1.0)
-def test_a_nan_on_a_weighted_metric_never_passes(
-    metrics: MetricScores, config: GateConfig, metric: str, weight: float
+@given(any_metrics, any_config, metric_names, any_weight.filter(bool), st.sampled_from([NAN, INF, -INF]))
+@example(MetricScores(identity=1.0, clip_score=1.0), GateConfig(auto_pass=0.0, auto_fail=0.0), "identity", 1.0, NAN)
+@example(MetricScores(clip_score=0.0, aesthetic=0.0, safety=0.0), GateConfig(), "identity", 1.0, INF)
+@example(MetricScores(clip_score=0.0), GateConfig(weights={"clip_score": 1.0}), "identity", -1.0, -INF)
+def test_a_non_finite_score_on_a_weighted_metric_never_passes(
+    metrics: MetricScores, config: GateConfig, metric: str, weight: float, bad: float
 ) -> None:
     # Any weight but 0: a metric with no weight, or weight 0, is not in the composite.
     config = config.model_copy(update={"weights": {**config.weights, metric: weight}})
-    metrics = metrics.model_copy(update={metric: NAN})
+    metrics = metrics.model_copy(update={metric: bad})
     passed, _ = gate_image(metrics, config)
     assert passed is not True
 
