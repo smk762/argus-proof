@@ -7,12 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Property-based tests (Hypothesis, a dev-only dependency) for the PNG metadata reader, the image gate, the verdict
+  roll-up and review step, the archive's path check and the pass-rate statistics, and a model-based test of review,
+  refinement and archive passes over a stored report. CI runs a fixed example set; `HYPOTHESIS_PROFILE=deep` hunts
+  (#233).
+
 ### Changed
 
 - Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject. They reach PyPI with the next release.
 
 ### Fixed
 
+- Archive: the check that a restored image lands inside its run directory now reads the path only once it is
+  resolved until it stops changing, and a path that cannot be resolved is refused instead of raising. The answer is
+  the same on Python 3.11, 3.12 and 3.13 (#233).
+- Archive: a passing image whose id holds a dot and whose file has no suffix stays in `passing_images.zip` when the
+  run is archived again. Its zip entry was read back as a shorter id and dropped as stale (#233).
+- Stats: `wilson_interval` always contains the observed proportion. Rounding could put the upper bound one float
+  under 1.0 when every trial passed, and the lower bound one float over 0.0 when none did (#233).
 - Release: the `-score` image's smoke test pipes `scripts/check_scorers.py` into the container on stdin. The image
   carries no source tree since 0.9.0, so `python scripts/check_scorers.py` found no file and `0.9.0-score` was not
   pushed; a `cortex-released` dispatch rebuilds it from the `v0.9.0` tag with this step.

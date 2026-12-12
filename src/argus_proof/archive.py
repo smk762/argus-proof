@@ -86,8 +86,21 @@ def build_reject_archive(report: EvalReport, manifest: RunManifest, *, rater_id:
     return RejectArchive(manifests={manifest.run_id: manifest}, records=records)
 
 
-def _entry_image_id(arcname: str) -> str:
-    """The image_id an arcname (``<image_id><suffix>``) was written for."""
+def _arcname(img: GeneratedImage) -> str:
+    """The zip entry name for *img*: its unique image_id plus its file's suffix."""
+    return f"{img.image_id}{Path(img.path).suffix}"
+
+
+def _entry_image_id(arcname: str, by_id: dict[str, GeneratedImage] | None = None) -> str:
+    """The image_id an arcname (``<image_id><suffix>``) was written for.
+
+    The run's own images (*by_id*) say which entry is whose. Splitting the name is only the fallback for
+    an entry whose image is not among them: an id may itself hold a dot (``run.v2-3``), and when its file
+    has no suffix the split would cut the id short and the entry would be dropped as stale.
+    """
+    for img in (by_id or {}).values():
+        if _arcname(img) == arcname:
+            return img.image_id
     suffix = Path(arcname).suffix
     return arcname[: -len(suffix)] if suffix else arcname
 
@@ -114,7 +127,7 @@ def _write_passing_zip(
         if zip_path.is_file():
             with zipfile.ZipFile(zip_path) as old:
                 for info in old.infolist():
-                    image_id = _entry_image_id(info.filename)
+                    image_id = _entry_image_id(info.filename, by_id)
                     verdict = verdict_by_id.get(image_id)
                     if verdict is True:
                         out.writestr(info, old.read(info))
@@ -125,7 +138,7 @@ def _write_passing_zip(
                         logger.warning("archive.drop_stale_passing", run_id=run_id, image_id=image_id)
         for img in passing:
             src = Path(img.path)
-            arcname = f"{img.image_id}{src.suffix}"
+            arcname = _arcname(img)
             if src.is_file() and arcname not in written:
                 out.write(src, arcname=arcname)
                 written.add(arcname)
@@ -136,18 +149,40 @@ def _write_passing_zip(
         zip_path.unlink(missing_ok=True)
 
 
+# Passes of ``resolve`` before a path that is still changing is refused.
+_MAX_RESOLVE_PASSES = 8
+
+
+def _settled(path: Path) -> Path | None:
+    """*path* resolved until it stops changing, or None when it cannot be resolved or never settles.
+
+    The containment check below reads a path only once resolving it again changes nothing (#233).
+    """
+    current = path
+    for _ in range(_MAX_RESOLVE_PASSES):
+        try:
+            resolved = current.resolve()
+        except (OSError, RuntimeError, ValueError):
+            # resolve() raises RuntimeError on 3.11 and 3.12 for a path it cannot finish, ValueError for a NUL.
+            return None
+        if resolved == current:
+            return resolved
+        current = resolved
+    return None
+
+
 def _contained(path: Path, run_dir: Path) -> Path | None:
     """*path* when it is a file location inside *run_dir*, else None.
 
     ``resolve`` follows ``..`` and symlinks, so a zip member or a stored image path
     that climbs out of the run (or is absolute — ``run_dir / "/tmp/x"`` drops
-    *run_dir*) does not come back as contained. The run directory itself is not a
-    file destination.
+    *run_dir*) does not come back as contained. Both sides are resolved until they
+    stop changing (:func:`_settled`), and a path that cannot be resolved is not
+    contained. The run directory itself is not a file destination.
     """
-    try:
-        resolved = path.resolve()
-        run_resolved = run_dir.resolve()
-    except OSError:
+    resolved = _settled(path)
+    run_resolved = _settled(run_dir)
+    if resolved is None or run_resolved is None:
         return None
     if resolved == run_resolved or not resolved.is_relative_to(run_resolved):
         return None
