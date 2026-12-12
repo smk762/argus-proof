@@ -24,8 +24,10 @@ config without the pixels.
 
 from __future__ import annotations
 
+import errno
 import os
 import zipfile
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -91,18 +93,25 @@ def _arcname(img: GeneratedImage) -> str:
     return f"{img.image_id}{Path(img.path).suffix}"
 
 
-def _entry_image_id(arcname: str, by_id: dict[str, GeneratedImage] | None = None) -> str:
+def _entry_image_id(
+    arcname: str, by_id: dict[str, GeneratedImage] | None = None, known_ids: Collection[str] = ()
+) -> str:
     """The image_id an arcname (``<image_id><suffix>``) was written for.
 
     The run's own images (*by_id*) say which entry is whose. Splitting the name is only the fallback for
     an entry whose image is not among them: an id may itself hold a dot (``run.v2-3``), and when its file
-    has no suffix the split would cut the id short and the entry would be dropped as stale.
+    has no suffix the split would cut the id short and the entry would be dropped as stale. So when the
+    split gives an id the report (*known_ids*) does not hold and the whole name is one it does, the entry
+    is that image's: a run archived again is not always handed the images zipped last time.
     """
     for img in (by_id or {}).values():
         if _arcname(img) == arcname:
             return img.image_id
     suffix = Path(arcname).suffix
-    return arcname[: -len(suffix)] if suffix else arcname
+    split = arcname[: -len(suffix)] if suffix else arcname
+    if split not in known_ids and arcname in known_ids:
+        return arcname
+    return split
 
 
 def _write_passing_zip(
@@ -127,7 +136,7 @@ def _write_passing_zip(
         if zip_path.is_file():
             with zipfile.ZipFile(zip_path) as old:
                 for info in old.infolist():
-                    image_id = _entry_image_id(info.filename, by_id)
+                    image_id = _entry_image_id(info.filename, by_id, verdict_by_id)
                     verdict = verdict_by_id.get(image_id)
                     if verdict is True:
                         out.writestr(info, old.read(info))
@@ -171,20 +180,38 @@ def _settled(path: Path) -> Path | None:
     return None
 
 
+def _followable(path: Path) -> bool:
+    """False when the OS will not follow *path*: a link that loops, or a file used as a directory.
+
+    ``resolve`` still answers for some such paths, and which ones differs by Python version. Nothing can be
+    written there, so the containment check refuses them and gives the same answer on every version.
+    """
+    try:
+        os.stat(path)
+    except OSError as exc:
+        return exc.errno not in (errno.ELOOP, errno.ENOTDIR)
+    except ValueError:
+        return False
+    return True
+
+
 def _contained(path: Path, run_dir: Path) -> Path | None:
     """*path* when it is a file location inside *run_dir*, else None.
 
     ``resolve`` follows ``..`` and symlinks, so a zip member or a stored image path
     that climbs out of the run (or is absolute — ``run_dir / "/tmp/x"`` drops
     *run_dir*) does not come back as contained. Both sides are resolved until they
-    stop changing (:func:`_settled`), and a path that cannot be resolved is not
-    contained. The run directory itself is not a file destination.
+    stop changing (:func:`_settled`), and a path that cannot be resolved, or that
+    the OS cannot follow, is not contained. The run directory itself is not a file
+    destination.
     """
     resolved = _settled(path)
     run_resolved = _settled(run_dir)
     if resolved is None or run_resolved is None:
         return None
     if resolved == run_resolved or not resolved.is_relative_to(run_resolved):
+        return None
+    if not (_followable(path) and _followable(resolved)):
         return None
     return path
 

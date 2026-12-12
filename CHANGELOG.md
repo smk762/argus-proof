@@ -21,10 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Archive: the check that a restored image lands inside its run directory now reads the path only once it is
-  resolved until it stops changing, and a path that cannot be resolved is refused instead of raising. The answer is
-  the same on Python 3.11, 3.12 and 3.13 (#233).
+  resolved until it stops changing, and a path that cannot be resolved, or that the OS cannot follow, is refused
+  instead of raising. The answer is the same on Python 3.11, 3.12 and 3.13 (#233).
 - Archive: a passing image whose id holds a dot and whose file has no suffix stays in `passing_images.zip` when the
   run is archived again. Its zip entry was read back as a shorter id and dropped as stale (#233).
+- Gate: an infinite score on a weighted metric no longer auto-passes or auto-fails an image. Like a NaN, it sends
+  the image to review (#233).
 - Stats: `wilson_interval` always contains the observed proportion. Rounding could put the upper bound one float
   under 1.0 when every trial passed, and the lower bound one float over 0.0 when none did (#233).
 - Release: the `-score` image's smoke test pipes `scripts/check_scorers.py` into the container on stdin. The image

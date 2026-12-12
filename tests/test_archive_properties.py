@@ -99,8 +99,10 @@ def _check(dest: Path | None, run_dir: Path, outside: Path) -> None:
         existed = dest.exists()
         if not existed:
             dest.write_bytes(MARKER)  # what a restore does with the answer
-    except OSError:
-        existed = True  # nothing was written (a directory, a link that can't be followed)
+    except FileNotFoundError:
+        existed = True  # nothing was written: the folder it names is not there
+    # Any other OSError fails the test: a path the OS cannot follow (a looping link, a file used as a
+    # directory) has to be refused, not handed to a write that raises.
     try:
         assert _files(outside) == before_outside
         assert not list(outside.iterdir())
@@ -206,6 +208,30 @@ def test_without_a_usable_image_path_the_member_goes_to_its_basename_in_the_run(
     assert _restore_dest(_image(str(outside / "elsewhere.png")), info, run_dir) == want
 
 
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "loop",
+        "loop/x.png",
+        "loop/../f.png",
+        "ping",
+        "ping/x.png",
+        "pong/../new.png",
+        "f.png/x.png",
+        "in/../loop/x",
+        "b/../loop",
+        "new/../ping",
+    ],
+)
+def test_a_path_the_os_cannot_follow_is_refused(tree: tuple[Path, Path], rel: str) -> None:
+    """The same answer on every Python version: ``resolve`` alone gives different ones for a looping link."""
+    run_dir, _ = tree
+    assert _contained(run_dir / rel, run_dir) is None
+    # A restore then falls back to the member's basename in the run.
+    info = zipfile.ZipInfo("run-1-1.png")
+    assert _restore_dest(_image(str(run_dir / rel)), info, run_dir) == run_dir / "run-1-1.png"
+
+
 # ── which image a zip entry belongs to ───────────────────────────────────────
 
 # An image id is an opaque handle; a run id may hold dots (``run.v2``), so an id may too.
@@ -230,3 +256,18 @@ def test_an_entry_with_a_file_suffix_names_its_image_without_the_run_images(imag
     """An entry whose image is no longer listed: the id is the name less its suffix."""
     assert _entry_image_id(f"{image_id}{suffix}") == image_id
     assert _entry_image_id(f"{image_id}{suffix}", {}) == image_id
+
+
+@given(image_id=image_ids, other=image_ids)
+@example(image_id="run.v2-3", other="run-1")
+@example(image_id="a.b", other="a")  # both readings are report ids: the split stands, as before
+def test_an_entry_without_a_file_suffix_names_its_image_from_the_report_ids(image_id: str, other: str) -> None:
+    """An entry whose image is not handed over this time, written for a file with no suffix: the report's ids
+    say whose it is, where the split alone would cut a dotted id short."""
+    known = {image_id, other}
+    suffix = Path(image_id).suffix
+    split = image_id[: -len(suffix)] if suffix else image_id
+    want = split if split in known else image_id
+    assert _entry_image_id(image_id, {}, known) == want
+    if split not in known:
+        assert _entry_image_id(image_id, {}, {image_id: True}) == image_id
