@@ -10,6 +10,17 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 authors = [{ name = "smk762" }]
+keywords = [
+    "argus-suite",
+    "lora",
+    "lora-evaluation",
+    "model-evaluation",
+    "stable-diffusion",
+    "sdxl",
+    "flux",
+    "image-quality",
+    "benchmark",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -17,6 +28,8 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Image Recognition",
     "Typing :: Typed",
 ]
 dependencies = [
