@@ -26,9 +26,10 @@ jobs:
     # A pull request's CI run never deploys: only a push to this repo's dev, so the head_sha checked out below (with
     # the deploy secrets in scope) is a commit someone with write access put there, never a fork's code. A manual
     # dispatch deploys only dev or a v* release tag, never another branch's unreviewed code
-    # (audit pack-argus-proof-46095b1d0c, pack-argus-proof-375f4b35eb).
+    # (audit pack-argus-proof-46095b1d0c, pack-argus-proof-375f4b35eb). A push deploys only a v* tag, here as well as
+    # in the trigger, so widening the trigger can't deploy a branch (audit pack-argus-proof-6c3b2b7897).
     if: >-
-      github.event_name == 'push' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' &&
        (github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))) ||
       (github.event_name == 'workflow_run' &&

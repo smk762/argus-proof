@@ -1,0 +1,64 @@
+"""scripts/check_pypi_digests.py: the release refuses to skip a PyPI file whose bytes differ from the one it built
+(audit pack-argus-proof-b3db933304)."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import json
+import urllib.error
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_pypi_digests.py"
+
+
+@pytest.fixture
+def check_pypi_digests() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_pypi_digests", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _dist(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    files = {"argus_proof-1.2.3-py3-none-any.whl": b"wheel", "argus_proof-1.2.3.tar.gz": b"sdist"}
+    for name, data in files.items():
+        (dist / name).write_bytes(data)
+    return dist, {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+
+
+def test_the_digest_check_refuses_only_a_same_named_file_with_other_bytes(
+    tmp_path: Path, check_pypi_digests: ModuleType
+) -> None:
+    dist, digests = _dist(tmp_path)
+    assert check_pypi_digests.mismatches(dist, {}) == []
+    assert check_pypi_digests.mismatches(dist, digests) == []
+    assert check_pypi_digests.mismatches(dist, {"argus_proof-1.2.3.tar.gz": digests["argus_proof-1.2.3.tar.gz"]}) == []
+    tampered = {**digests, "argus_proof-1.2.3-py3-none-any.whl": "0" * 64}
+    assert check_pypi_digests.mismatches(dist, tampered) == ["argus_proof-1.2.3-py3-none-any.whl"]
+
+
+def test_the_digest_check_asks_pypi_for_the_wheels_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check_pypi_digests: ModuleType
+) -> None:
+    dist, digests = _dist(tmp_path)
+    asked: list[str] = []
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        asked.append(url)
+        if url.endswith("/9.9.9/json"):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+        urls = [{"filename": n, "digests": {"sha256": "0" * 64}} for n in digests]
+        return io.BytesIO(json.dumps({"urls": urls}).encode())
+
+    monkeypatch.setattr(check_pypi_digests.urllib.request, "urlopen", urlopen)
+    assert check_pypi_digests.release_files("argus_proof", "9.9.9") == {}
+    assert check_pypi_digests.main(["check", str(dist)]) == 1
+    assert asked[-1] == "https://pypi.org/pypi/argus_proof/1.2.3/json"
