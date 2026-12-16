@@ -90,7 +90,7 @@ argus-proof serve --port 8104 --cors   # peer to lens :8100, curator :8101, quar
 argus-proof serve --cors-origin https://studio.example   # + a named origin (or PROOF_CORS_ORIGINS, comma-separated)
 PROOF_TRUSTED_HOSTS=proof.lan argus-proof serve   # a page served from http://proof.lan:8104 may write too
 argus-proof serve --read-only          # replay/demo mode: serve stored reports, 403 live eval + writes
-curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof","version":"...","read_only":false,"capabilities":["report_manifest"]}
+curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof",...,"capabilities":["report_manifest","score"],"read_only":false,...,"devmode":false}
 ```
 
 Routes (the backend of the argus-studio `/proof` view):
@@ -122,7 +122,9 @@ POST /purge                             devmode only: delete every report + run 
 `target_category` (default `identity`; ArcFace `identity` scores only an identity
 run), and `training_run_id` (argus-forge's `RunEvent.run_id`, recorded in the run's
 `RunManifest`). An unknown or repeated scorer, an unknown category or an unknown
-gate metric is a `422`.
+gate metric is a `422`. A `run_id` the client picks must be new: one with a stored
+report or a finished run dir is a `409` (purge it, or pick another); a run that
+failed may be run again under its id.
 
 `/report/{run_id}/manifest` serves the SHA256-pinned setup (checkpoint, VAE,
 LoRAs, sampling, prompt, seeds) so a client can carry a passed run forward, e.g.
@@ -349,7 +351,8 @@ start, and a CLI run stops. A typo no longer reads as "safety scorer not configu
 
 **Health.** `GET /health` answers argus-cortex's `ServiceHealth`: `service`, `version`, `status`, `started_at`,
 `wire` (`{"proof_version": ...}`), `capabilities`, `checks`, `read_only`, `build` and `peer`, with proof's `devmode`
-beside them. The fields it had before are unchanged. Proof has no loading phase and probes no dependency there, so
+beside them. `capabilities` is always `report_manifest`, plus `score` when the host isn't read-only and `purge` when
+devmode is on and the host isn't read-only. The fields it had before are unchanged. Proof has no loading phase and probes no dependency there, so
 `status` is `ok` and `checks` is empty; `GET /health?checks=0` is the same body.
 
 **Compose labels.** Proof ships no compose file (argus-studio's stack runs it). A compose file that runs it should

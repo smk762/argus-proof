@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `/run/stream` refuses (`409`) a client-supplied `run_id` that already has a stored report or a finished run dir,
+  image and speech runs alike, instead of overwriting the report (and its HITL review and refinement) and mixing a new
+  grid into the old run dir. A failed run may still be run again under its id.
 - Archive: the check that a restored image lands inside its run directory now reads the path only once it is
   resolved until it stops changing, and a path that cannot be resolved, or that the OS cannot follow, is refused
   instead of raising. The answer is the same on Python 3.11, 3.12 and 3.13 (#233).

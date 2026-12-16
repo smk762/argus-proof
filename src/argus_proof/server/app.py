@@ -412,6 +412,17 @@ def create_app(
         with active_lock:
             active_runs.discard(run_id)
 
+    def _claim_new_run(run_id: str, run_dir: Path) -> None:
+        """Claim *run_id* for a new run: ``409`` if it is generating, or if it already holds a stored report or a
+        finished generation (a ``manifest.json`` in its run dir), which a new run would overwrite and mix into. A
+        failed run (its manifest replaced by ``failed.json``) may be run again under the same id."""
+        _claim_run(run_id)
+        if store.has(run_id) or (run_dir / MANIFEST_NAME).is_file():
+            _release_run(run_id)
+            raise HTTPException(
+                status_code=409, detail=f"run {run_id!r} already exists: choose another run_id, or purge it first"
+            )
+
     def _runs_root() -> Path:
         return runs_root(runs_dir)
 
@@ -668,7 +679,7 @@ def create_app(
             training_run_id=request.training_run_id,
         )
         run_dir = _runs_root() / run_id
-        _claim_run(run_id)  # 409 if this run_id is already generating or being purged
+        _claim_new_run(run_id, run_dir)  # 409 if this run_id is generating, being purged, or already has a run
         return spec, run_dir, references
 
     @app.post("/run/stream")
@@ -775,7 +786,7 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         run_dir = _runs_root() / run_id
-        _claim_run(run_id)  # 409 if this run_id is already generating or being purged
+        _claim_new_run(run_id, run_dir)  # 409 if this run_id is generating, being purged, or already has a run
         return spec, run_dir, client, speaker_check
 
     def _open_speech(prepared: tuple[SpeechRunSpec, Path, Any, Any]) -> StreamingResponse:
