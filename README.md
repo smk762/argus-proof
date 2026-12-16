@@ -126,7 +126,8 @@ run), and `training_run_id` (argus-forge's `RunEvent.run_id`, recorded in the ru
 gate metric is a `422`.
 
 A run outlives the request that started it. A client that disconnects from `POST /run/stream` stops watching; the
-run goes on, scores and stores its report (there is no cancel). The response's `X-Run-Id` header names the run, and
+run goes on, scores and stores its report (there is no cancel). A shutdown waits up to 5 minutes for runs still
+going before it stops. The response's `X-Run-Id` header names the run, and
 every frame carries `run_id`. `GET /run/{run_id}/stream` re-attaches:
 
 - it replays the frames the run has sent so far, from `start`, then follows live ones until the run's last frame

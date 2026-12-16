@@ -46,6 +46,7 @@ need a ``{"confirm": "purge"}`` body, refuse a run that is still generating
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -131,6 +132,10 @@ ENV_CORS_ORIGINS = "PROOF_CORS_ORIGINS"
 ENV_TRUSTED_HOSTS = "PROOF_TRUSTED_HOSTS"
 # Browser origins a bare --cors allows: the argus-studio dev frontend.
 _LOCALHOST_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+# How long shutdown waits for /run/stream runs still going (a client that left doesn't hold the request open, so
+# nothing else would), in seconds. Runs past it are cut off: a hung engine can't hold the process open forever.
+RUN_DRAIN_TIMEOUT_S = 300.0
 
 # The body a /purge request must carry (same as argus-darkroom's).
 _PURGE_CONFIRM = {"confirm": "purge"}
@@ -339,6 +344,18 @@ def create_app(
     read_only = env_flag(ENV_READ_ONLY) if read_only is None else read_only
     devmode = env_flag(ENV_DEVMODE) if devmode is None else devmode
 
+    # The worker threads of /run/stream runs still going; shutdown waits for them (see _drain_runs).
+    run_threads: set[threading.Thread] = set()
+
+    def _drain_runs(timeout: float) -> None:
+        """Wait up to *timeout* seconds in all for the runs still going to end and store their reports."""
+        deadline = time.monotonic() + timeout
+        for thread in list(run_threads):
+            thread.join(max(0.0, deadline - time.monotonic()))
+        left = sorted(thread.name for thread in run_threads if thread.is_alive())
+        if left:
+            logger.warning("shutdown.runs_cut_off", runs=left, timeout_s=timeout)
+
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         # With ARGUS_GPU_BROKER_URL set, proof is argus-iris's tenant from startup, not from its first lease, and
@@ -348,7 +365,12 @@ def create_app(
             yield
             return
         async with aregistered(gpu.default_coordinator()):
-            yield
+            try:
+                yield
+            finally:
+                # Runs whose clients left hold no request open, so the server would stop under them: let them finish
+                # (and give back their GPU leases) before signing off the broker.
+                await asyncio.to_thread(_drain_runs, RUN_DRAIN_TIMEOUT_S)
 
     app = FastAPI(
         title="Argus Proof",
@@ -599,12 +621,16 @@ def create_app(
             finally:
                 _release_run(run_id)  # before the log ends: a client that saw the end can purge
                 log.close()
+                run_threads.discard(threading.current_thread())
 
         # A thread of its own rather than the request's executor: the run must not depend on the request, its loop
-        # or its client. Daemon, so a hung engine can't hold the process open at shutdown.
+        # or its client. Daemon, so a hung engine can't hold the process open at shutdown past the lifespan's drain.
+        thread = threading.Thread(target=work, name=f"proof-run-{run_id}", daemon=True)
+        run_threads.add(thread)
         try:
-            threading.Thread(target=work, name=f"proof-run-{run_id}", daemon=True).start()
+            thread.start()
         except BaseException:
+            run_threads.discard(thread)
             _release_run(run_id)
             log.close()
             raise

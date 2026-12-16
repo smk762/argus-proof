@@ -158,6 +158,21 @@ async def test_a_finished_run_is_replayed_and_the_stream_closes(app, backend) ->
     assert replay == original and replay[-1]["type"] == "complete"
 
 
+def test_shutdown_waits_for_a_run_whose_client_left(app, backend) -> None:  # noqa: ANN001
+    # The client's leaving holds no request open, so only the lifespan's drain keeps the server up for the run.
+    client = TestClient(app)
+    client.__enter__()
+    status, _, first = asyncio.run(_request(app, "POST", "/run/stream", {**PAYLOAD, "run_id": "r1"}, leave_after=2))
+    assert status == 200 and [f["type"] for f in first] == ["start", "image"]
+    assert backend.paused.wait(5)
+    threading.Timer(0.2, backend.resume.set).start()
+    client.__exit__(None, None, None)  # shutdown: returns only once the run has ended
+
+    log = app.state.run_logs.get("r1")
+    assert log is not None and log.finished
+    assert TestClient(app).get("/report/r1").status_code == 200
+
+
 def test_an_unknown_run_is_404_pointing_at_its_report(app) -> None:  # noqa: ANN001
     resp = TestClient(app).get("/run/nope/stream")
     assert resp.status_code == 404
