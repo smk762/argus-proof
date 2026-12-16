@@ -219,6 +219,22 @@ def test_the_result_reports_what_the_zip_holds(tmp_path: Path) -> None:
     assert again.n_passing == 1
 
 
+def test_rearchive_without_the_images_keeps_a_dotted_id_whose_file_has_no_suffix(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    src = run_dir / "second"  # no file suffix, so the zip entry is the bare id
+    src.write_bytes(b"pixels")
+    img = GeneratedImage(image_id="run.v2-1", run_id="run-1", seed=1, path=str(src), width=64, height=64)
+    scores = ImageScores(image_id="run.v2-1", seed=1, metrics=MetricScores(identity=0.5), passed=True)
+    archive_run(run_dir, [img], report([scores]), manifest())
+    assert not src.exists()  # blank slate: the zip now holds the only copy
+    # Archived again without the image list: the entry is still that image's, not a stale one to drop.
+    again = archive_run(run_dir, [], report([scores]), manifest())
+    assert again.n_passing == 1
+    with zipfile.ZipFile(run_dir / PASSING_ZIP_NAME) as zf:
+        assert zf.read("run.v2-1") == b"pixels"
+
+
 def test_rearchive_drops_an_image_whose_verdict_flipped_to_rejected(tmp_path: Path) -> None:
     """The zip is the hand-off to training: an image rejected after it was zipped must leave it."""
     images = gen_images(tmp_path, [1, 2])

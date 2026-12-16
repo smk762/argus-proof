@@ -75,7 +75,9 @@ def wilson_interval(successes: int, n: int, confidence: float = 0.95) -> tuple[f
     denom = 1 + z * z / n
     centre = (phat + z * z / (2 * n)) / denom
     margin = (z * math.sqrt(phat * (1 - phat) / n + z * z / (4 * n * n))) / denom
-    return (max(0.0, centre - margin), min(1.0, centre + margin))
+    # The interval always contains the observed proportion; rounding can put a bound one float past it
+    # (hi just under 1.0 at successes == n, lo just over 0.0 at successes == 0), so each bound is held to it.
+    return (min(phat, max(0.0, centre - margin)), max(phat, min(1.0, centre + margin)))
 
 
 def wilson_lower_bound(successes: int, n: int, confidence: float = 0.95) -> float:
