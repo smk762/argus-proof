@@ -120,6 +120,9 @@ class SafetyScorer:
                 continue
             try:
                 prob = detector.unsafe_probability(image_path)
+                if prob is not None and (isinstance(prob, bool) or not isinstance(prob, (int, float))):
+                    # A reading that is not a number (a malformed response) is as broken as a crashed check.
+                    raise TypeError(f"unsafe probability {prob!r} is not a number")
             except Exception as exc:  # noqa: BLE001 - one flaky detector must not abort the whole run
                 # ...but a crashed check is a broken reading, not "never ran": treat it like a non-finite one.
                 logger.warning(
@@ -237,6 +240,7 @@ class NudeNetDetector:
         return label in self._unsafe_classes
 
     def unsafe_probability(self, image_path: Path) -> float | None:
+        self._ratings.pop(Path(image_path), None)  # only this check may rate the image: a failed one rates nothing
         try:
             result = self._load().check(Path(image_path).read_bytes(), Path(image_path).name)
         except ModerationConfigError:  # no server configured: this detector can't score, it didn't fail
@@ -265,7 +269,7 @@ def _float_env(name: str, default: float) -> float:
         value = float(os.environ.get(name, ""))
     except ValueError:
         return default
-    return value if value > 0 else default
+    return value if math.isfinite(value) and value > 0 else default  # "inf" or "1e400" is no timeout at all
 
 
 def safety_tail_aggregate(report: EvalReport, *, unsafe_below: float = UNSAFE_SAFETY_FLOOR) -> dict[str, float]:

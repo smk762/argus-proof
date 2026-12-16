@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Safety: a detector reading that is not a number is a broken reading (the image fails loud) instead of aborting
+  the run; a NudeNet re-check that fails no longer hands over the earlier check's content rating; and a
+  `PROOF_NUDENET_TIMEOUT` of `inf` or `1e400` falls back to the default instead of waiting forever.
+- `score_files` (`POST /score`): filenames and crops of the wrong length are refused before the scoring pass, and each
+  score is paired with its image by id, not by position.
 - Archive: the check that a restored image lands inside its run directory now reads the path only once it is
   resolved until it stops changing, and a path that cannot be resolved, or that the OS cannot follow, is refused
   instead of raising. The answer is the same on Python 3.11, 3.12 and 3.13 (#233).
