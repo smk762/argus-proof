@@ -132,14 +132,13 @@ def test_read_only_resolves_from_env(monkeypatch, tmp_path) -> None:  # noqa: AN
     assert off_app.put("/report/run-1", json=_report("run-1")).status_code == 200
 
 
-def test_read_only_unrecognised_env_resolves_off(monkeypatch, tmp_path) -> None:  # noqa: ANN001
-    """A set-but-unrecognised value (a typo) resolves the flag OFF rather than
-    on — the fail-open direction is deliberate and pinned so a future change to
-    the truthy set can't silently start treating typos as read-only (or vice
-    versa). Recognised falsy spellings resolve off too."""
+def test_read_only_unrecognised_env_refuses_to_start(monkeypatch, tmp_path) -> None:  # noqa: ANN001
+    """A set-but-unrecognised value (a typo) stops the server, naming the
+    variable, rather than leaving a server meant to be read-only writable
+    (argus-cortex 0.21). A recognised falsy spelling resolves off."""
     monkeypatch.setenv("ARGUS_PROOF_READ_ONLY", "enabled")  # plausible typo, not in the truthy set
-    typo_app = TestClient(create_app(reports_dir=str(tmp_path)))
-    assert typo_app.get("/health").json()["read_only"] is False
+    with pytest.raises(ValueError, match="ARGUS_PROOF_READ_ONLY"):
+        create_app(reports_dir=str(tmp_path))
     monkeypatch.setenv("ARGUS_PROOF_READ_ONLY", "off")  # explicit falsy spelling
     assert TestClient(create_app(reports_dir=str(tmp_path))).get("/health").json()["read_only"] is False
 

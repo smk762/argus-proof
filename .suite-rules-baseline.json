@@ -2,22 +2,82 @@
  "version": 1,
  "tools": {
   "ruff": "0.15.16",
-  "semgrep": "1.180.0"
+  "semgrep": "1.188.0",
+  "pyyaml": "6.0.4"
  },
  "rules": [
+  "admin-fail-open",
+  "agent-instruction-owners",
   "agpl-import",
   "blocking-in-async",
+  "compose-loopback",
   "cortex-copy",
+  "cortex-fs-copy",
+  "data-path-join",
+  "dockerfile-user-copy",
+  "entrypoints-on-top",
   "handler-scans-all",
   "handrolled-health",
   "missing-timeout",
+  "model-call-bypass",
+  "peer-url-fallback",
   "predictable-tmp",
   "request-path-to-fs",
   "request-url-outbound",
   "service-peer-label",
   "sibling-checkout-read",
   "silent-except",
-  "token-compare"
+  "token-compare",
+  "urllib-scheme-allowlist"
  ],
- "entries": []
+ "entries": [
+  {
+   "rule": "agent-instruction-owners",
+   "path": ".cursor/rules/agent-coding-packs.mdc",
+   "text": "---",
+   "count": 1
+  },
+  {
+   "rule": "agent-instruction-owners",
+   "path": "AGENTS.md",
+   "text": "<!-- ai-audit:agent-packs:start -->",
+   "count": 1
+  },
+  {
+   "rule": "cortex-fs-copy",
+   "path": "src/argus_proof/archive.py",
+   "text": "def _contained(path: Path, run_dir: Path) -> Path | None:",
+   "count": 1
+  },
+  {
+   "rule": "data-path-join",
+   "path": "scripts/demo_tape.py",
+   "text": "report = json.loads((root / \"eval\" / \"reports\" / f\"{manifest['run_id']}.json\").read_text())",
+   "count": 1
+  },
+  {
+   "rule": "data-path-join",
+   "path": "src/argus_proof/evaluate.py",
+   "text": "if candidate.suffix.lower() in IMAGE_SUFFIXES and candidate.is_file():",
+   "count": 1
+  },
+  {
+   "rule": "dockerfile-user-copy",
+   "path": "tests/test_must_never.py",
+   "text": "created = re.compile(r\"\\buseradd\\b.*(?:--uid[ =]|-u\\s+)1000\\b.*\\s\" + name + r\"\\s*$\")",
+   "count": 1
+  },
+  {
+   "rule": "dockerfile-user-copy",
+   "path": "tests/test_must_never.py",
+   "text": "users = [m.group(1).strip() for line in final if (m := re.match(r\"USER\\s+(\\S.*)\", line, re.IGNORECASE))]",
+   "count": 1
+  },
+  {
+   "rule": "entrypoints-on-top",
+   "path": "src/argus_proof/cli.py",
+   "text": "\"\"\"argus-proof CLI \u2014 ``inspect``, ``run``, ``score``, ``report``, ``serve`` and friends.",
+   "count": 1
+  }
+ ]
 }

@@ -322,7 +322,7 @@ the choice.
 
 ## Suite settings, service URLs and health
 
-Proof is on argus-cortex 0.20's shared configuration (introduced in 0.16) (argus-cortex#212, #209).
+Proof is on argus-cortex 0.22's shared configuration (introduced in 0.16) (argus-cortex#212, #209).
 
 **The suite file.** Values every Argus service on a host shares (the GPU broker's URL and token, `HF_TOKEN`, where the
 other services are) can live once in `~/.config/argus/suite.env` (mode 600; `python -m argus_cortex.settings --init`
