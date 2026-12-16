@@ -170,6 +170,10 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository_owner }}/argus-proof
+          # latest=false: the default latest=auto adds a bare `latest` for every final
+          # type=semver tag, so an older line's hotfix would repoint `:latest` users.
+          # The raw entry below is the only `latest` this job produces.
+          flavor: latest=false
           labels: org.opencontainers.image.revision=${{ needs.release-tag.outputs.sha }}
           tags: |
             type=semver,pattern={{version}},value=${{ needs.release-tag.outputs.tag }}

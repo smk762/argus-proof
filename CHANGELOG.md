@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Release images: only the newest final `vX.Y.Z` moves `latest` and `latest-score`. A hotfix tag of an older line
-  (v0.4.2 after v0.5.0) no longer repoints them backwards.
+  (v0.4.2 after v0.5.0) no longer repoints them backwards, through either the explicit `latest` tag or
+  metadata-action's default `latest=auto`.
 - Release: a re-run that rebuilt a file PyPI already holds with other bytes now fails before uploading, instead of
   being skipped as already published.
 - Demo deploy: a push deploys only a `v*` tag, in the job's condition as well as its trigger.

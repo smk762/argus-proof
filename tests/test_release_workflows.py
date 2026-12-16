@@ -87,6 +87,9 @@ def test_both_images_move_latest_only_on_the_release_tag_jobs_say_so() -> None:
     enable = "enable=${{ needs.release-tag.outputs.latest == 'true' }}"
     for name in ("publish-image", "publish-score-image"):
         meta = next(s for s in jobs[name]["steps"] if s.get("id") == "meta")
+        # metadata-action's default latest=auto adds its own `latest` to every final semver tag, which the guard
+        # below wouldn't cover.
+        assert "latest=false" in meta["with"]["flavor"].split(), name
         latest = [line.strip() for line in meta["with"]["tags"].splitlines() if line.strip().startswith("type=raw")]
         assert latest and all(line.endswith(enable) for line in latest), name
 
