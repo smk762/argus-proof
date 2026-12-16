@@ -6,7 +6,7 @@
 # its history nor git reaches the runtime image: anything ever committed and
 # later removed stays recoverable from .git, and the runtime user could read it.
 # A context with no .git (a `git archive` export) passes VERSION instead.
-FROM python:3.11-slim AS build
+FROM python:3.13-slim AS build
 # Pin past the eMudhra/emSign incident. A floating :latest tag can stay cached
 # on a pre-0.13.4 digest, which still trusts emSign ECC Root CA - G3.
 # https://discuss.python.org/t/information-for-python-users-regarding-emudhra-emsign-ca-certificate-security-incident/109576
@@ -24,7 +24,7 @@ ARG VERSION=""
 RUN if [ -n "$VERSION" ]; then export SETUPTOOLS_SCM_PRETEND_VERSION="$VERSION"; fi \
     && uv build --wheel --out-dir /dist
 
-FROM python:3.11-slim
+FROM python:3.13-slim
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /uvx /bin/
 
 WORKDIR /app
