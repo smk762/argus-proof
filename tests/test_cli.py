@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -28,8 +29,13 @@ def test_serve_binds_loopback_unless_a_host_is_given(monkeypatch: pytest.MonkeyP
 def test_help_lists_verbs() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
+    # The name opening a row of the Commands panel, not a substring anywhere in the help: "run" or "score" in another
+    # verb's description would pass for a verb that is gone (audit pack-argus-proof-a015fbde55). Option rows
+    # (--help) start with a dash and are not names.
+    listed = set(re.findall(r"^[^\w-]*([a-z][\w-]*)\s{2,}\S", result.output, re.MULTILINE))
     for verb in ("inspect", "run", "score", "report", "gate", "recommend", "experiment", "explore", "schema", "serve"):
-        assert verb in result.output
+        assert verb in listed, verb
+    assert "audit" not in listed  # a verb that doesn't exist is not found
 
 
 def _write_report(path: Path, *, n_passed: int, n_groups: int, pass_rate: float) -> None:
