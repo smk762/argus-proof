@@ -58,7 +58,20 @@ def test_the_digest_check_asks_pypi_for_the_wheels_release(
         urls = [{"filename": n, "digests": {"sha256": "0" * 64}} for n in digests]
         return io.BytesIO(json.dumps({"urls": urls}).encode())
 
-    monkeypatch.setattr(check_pypi_digests.urllib.request, "urlopen", urlopen)
+    class Opener:
+        open = staticmethod(urlopen)
+
+    monkeypatch.setattr(check_pypi_digests, "_opener", Opener)
     assert check_pypi_digests.release_files("argus_proof", "9.9.9") == {}
     assert check_pypi_digests.main(["check", str(dist)]) == 1
     assert asked[-1] == "https://pypi.org/pypi/argus_proof/1.2.3/json"
+
+
+def test_the_digest_check_opens_only_https(check_pypi_digests: ModuleType) -> None:
+    with pytest.raises(ValueError, match="non-https"):
+        check_pypi_digests.release_files("argus_proof", "1.2.3", index="file:///etc")
+    opener = check_pypi_digests._opener()
+    assert {type(h) for h in opener.handlers}.isdisjoint(
+        {check_pypi_digests.urllib.request.FileHandler, check_pypi_digests.urllib.request.FTPHandler}
+    )
+    assert any(isinstance(h, check_pypi_digests.urllib.request.HTTPSHandler) for h in opener.handlers)

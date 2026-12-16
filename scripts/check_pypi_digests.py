@@ -15,16 +15,33 @@ import hashlib
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 INDEX = "https://pypi.org/pypi"
 
 
+def _opener() -> urllib.request.OpenerDirector:
+    """An opener that speaks HTTPS only, so neither the URL nor a redirect can reach file:, ftp: or data:."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.HTTPSHandler(),
+        urllib.request.HTTPRedirectHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+    ):
+        opener.add_handler(handler)
+    return opener
+
+
 def release_files(name: str, version: str, index: str = INDEX) -> dict[str, str]:
     """``{filename: sha256}`` of what the index holds for this release; empty when it has none yet."""
+    url = f"{index}/{name}/{version}/json"
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise ValueError(f"refusing a non-https index URL: {url}")
     try:
-        with urllib.request.urlopen(f"{index}/{name}/{version}/json", timeout=30) as response:
+        with _opener().open(url, timeout=30) as response:
             release = json.load(response)
     except urllib.error.HTTPError as err:
         if err.code == 404:
