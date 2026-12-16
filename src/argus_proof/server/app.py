@@ -352,7 +352,7 @@ def create_app(
         deadline = time.monotonic() + timeout
         for thread in list(run_threads):
             thread.join(max(0.0, deadline - time.monotonic()))
-        left = sorted(thread.name for thread in run_threads if thread.is_alive())
+        left = sorted(thread.name for thread in list(run_threads) if thread.is_alive())
         if left:
             logger.warning("shutdown.runs_cut_off", runs=left, timeout_s=timeout)
 
