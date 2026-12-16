@@ -65,8 +65,39 @@ def test_get_backend_constructs_remote() -> None:
 
 
 def test_api_key_becomes_bearer_header() -> None:
-    backend = RemoteBackend("http://svc.example", api_key="secret")
+    backend = RemoteBackend("https://svc.example", api_key="secret")
     assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+
+@pytest.fixture
+def no_plain_http_allow_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", raising=False)
+
+
+@pytest.mark.parametrize(
+    "url", ["http://127.0.0.1:8000", "http://localhost:8000", "http://[::1]:8000", "http://127.9.9.9"]
+)
+def test_an_api_key_over_loopback_http_is_sent(url: str, no_plain_http_allow_list: None) -> None:
+    backend = RemoteBackend(url, api_key="secret")
+    assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+
+@pytest.mark.parametrize("url", ["http://192.168.1.20:8000", "http://svc.example", "HTTP://10.0.0.5"])
+def test_an_api_key_over_lan_or_public_http_is_refused(url: str, no_plain_http_allow_list: None) -> None:
+    # audit pack-argus-proof-23fa23b39c: the bearer token crossed the network in cleartext.
+    with pytest.raises(BackendError, match="plain http.*https URL or a loopback tunnel"):
+        RemoteBackend(url, api_key="secret")
+
+
+def test_a_host_on_the_suite_plain_http_allow_list_may_take_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "192.168.1.20:8000")
+    backend = RemoteBackend("http://192.168.1.20:8000", api_key="secret")
+    assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+
+def test_plain_http_without_an_api_key_is_still_allowed(no_plain_http_allow_list: None) -> None:
+    backend = RemoteBackend("http://192.168.1.20:8000")
+    assert "Authorization" not in backend.transport.headers
 
 
 def test_an_api_key_with_an_injected_transport_is_refused_not_dropped() -> None:

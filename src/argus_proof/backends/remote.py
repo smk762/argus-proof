@@ -25,6 +25,7 @@ import tempfile
 from pathlib import Path
 
 import structlog
+from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, plaintext_credential_host
 from pydantic import ValidationError
 
 from argus_proof.backends.base import (
@@ -50,7 +51,9 @@ class RemoteBackend:
     ``base_url`` is the service root; ``api_key`` (if given) is sent as a bearer
     token. ``transport`` defaults to :class:`UrllibTransport` and is injectable for
     testing; an injected transport carries its own headers, so passing ``api_key`` with
-    it is refused rather than dropped. The endpoint must accept ``POST /generate`` with ``{"spec": <RunSpec>}``
+    it is refused rather than dropped. An ``api_key`` over plain ``http://`` is refused unless the host is loopback
+    (``localhost``, ``127.0.0.0/8``, ``::1``) or listed in the suite's ``ARGUS_PLAIN_HTTP_KEY_HOSTS``, since the token
+    would cross the network in cleartext. The endpoint must accept ``POST /generate`` with ``{"spec": <RunSpec>}``
     and return ``{"manifest": <RunManifest>, "images": [{"seed", "image_id"?,
     "content_base64"}]}``.
     """
@@ -66,6 +69,12 @@ class RemoteBackend:
             # The key would be dropped and every request go out unauthenticated, surfacing only as remote 401s.
             raise ValueError(
                 "RemoteBackend: api_key is only applied to the default transport; set it on the injected one"
+            )
+        plaintext = plaintext_credential_host(base_url) if api_key and transport is None else None
+        if plaintext:
+            raise BackendError(
+                f"remote backend at {plaintext} is plain http: refusing to send the api_key in cleartext. Use an "
+                f"https URL or a loopback tunnel (e.g. ssh -L to 127.0.0.1), or add the host to {PLAIN_HTTP_KEY_HOSTS_VAR}"
             )
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.transport = transport or UrllibTransport(base_url, timeout=timeout, headers=headers, label="remote")

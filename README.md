@@ -271,7 +271,9 @@ engine + version:
   → `RunManifest` + base64 images). The weights live remotely, so the **service**
   supplies the manifest and it's validated at the boundary; a bearer `api_key`
   authenticates. Point it at a self-hosted proof-gen service or a thin wrapper in
-  front of Replicate / fal.
+  front of Replicate / fal. With an `api_key`, a plain `http://` URL is refused
+  unless the host is loopback (`localhost`, `127.0.0.0/8`, `::1`) or listed in the
+  suite's `ARGUS_PLAIN_HTTP_KEY_HOSTS`: use https, or an ssh tunnel to loopback.
 
 The `a1111` / `remote` adapters need no extra (stdlib HTTP); all three reuse the
 shared manifest + transport helpers and are unit-tested with fakes.
