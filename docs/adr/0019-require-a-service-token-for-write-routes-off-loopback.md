@@ -50,9 +50,11 @@ Checked by `tests/test_api_token.py` (INVARIANTS.md row).
 ## Consequences
 
 - Good: a proof bound off loopback, the Docker image included, runs no write for a caller without the token.
-- Good: one suite-file line configures proof and its callers.
+- Good: one suite-file line configures proof and, once they read it, its callers.
 - Bad: breaking for operators: a Docker deployment that takes writes must set `ARGUS_PROOF_API_TOKEN`, and its
-  callers (argus-studio's `/proof` view, argus-mint's `POST /score` and `POST /run/stream`) must send it.
+  callers (argus-studio's `/proof` view, argus-mint's `POST /score` and `POST /run/stream`) must send it. Neither does
+  yet (argus-mint deliberately sends proof no token), so their writes fail against a proof that requires one until
+  they change; a caller on plain `http://` to a non-loopback host also needs that host in `ARGUS_PLAIN_HTTP_KEY_HOSTS`.
 - Bad: a loopback-bound proof behind a same-host proxy looks loopback; set the token there (cortex ADR-0012).
 
 ## When to revisit

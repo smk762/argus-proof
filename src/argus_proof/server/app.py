@@ -126,7 +126,7 @@ ENV_READ_ONLY = "ARGUS_PROOF_READ_ONLY"
 ENV_DEVMODE = "ARGUS_PROOF_DEVMODE"
 
 # The service token every route that isn't a read needs (cortex ADR-0012, docs/adr/0019): ARGUS_PROOF_API_TOKEN, so
-# one suite-file line reaches proof and its callers (argus-studio, argus-mint), which read the same name.
+# one suite-file line can reach proof and its callers. argus-studio and argus-mint don't send it yet.
 API_TOKEN_ENV = peer_token_env("proof")
 
 # CORS origins to allow besides the localhost studio frontend, comma-separated (lens, curator and forge spell theirs

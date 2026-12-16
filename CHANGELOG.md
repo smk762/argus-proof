@@ -17,8 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container, so a Docker deployment that takes writes must set it.** A `serve` bound to loopback with no token stays
   open; once set, the token is required there too, and `serve --host` off loopback warns when it is unset. Read-only
   mode and the cross-site guard still answer `403` first, so the public demo is unchanged. `/health` gains
-  `api_token_required`. Callers must send the token: argus-studio (`/proof`) and argus-mint (`POST /score`,
-  `POST /run/stream`). `create_app` gains `open_without_token` (default `False`).
+  `api_token_required`. Callers must send the token, and argus-studio (`/proof`) and argus-mint (`POST /score`,
+  `POST /run/stream`) don't yet: their writes to a proof that requires it fail until they do. A caller on plain
+  `http://` to a host that isn't loopback sends it only when the host is in `ARGUS_PLAIN_HTTP_KEY_HOSTS`.
+  `create_app` gains `open_without_token` (default `False`).
 
 ### Added
 

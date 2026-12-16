@@ -100,8 +100,11 @@ a missing or wrong token is a `401`. With the variable unset those routes answer
 (its default), where they stay open; once it is set it is required there too. **The Docker image binds `0.0.0.0`
 inside the container, so a Docker deployment that takes writes must set it.** `serve --host <non-loopback>` warns
 when it is unset. Read-only mode and the cross-site guard answer first, with a `403`. `/health` reports
-`api_token_required`, so a client can ask for the token before a refused write; argus-studio and argus-mint send it
-as the suite-wide `ARGUS_PROOF_API_TOKEN`. CORS and `PROOF_TRUSTED_HOSTS` only decide which browser pages may call
+`api_token_required`, so a client can ask for the token before a refused write. Callers must send it as the
+suite-wide `ARGUS_PROOF_API_TOKEN`; argus-studio and argus-mint don't yet (argus-mint sends proof no token), so their
+writes to a proof that requires one get a `401` or `503` until they do. A caller on plain `http://` to a host that
+isn't loopback (a compose service name such as `proof`) sends the token only when that host is in
+`ARGUS_PLAIN_HTTP_KEY_HOSTS` (argus-cortex `peers.peer_auth_headers`). CORS and `PROOF_TRUSTED_HOSTS` only decide which browser pages may call
 proof: a bare `--cors` allows the localhost studio origin, never every origin, and `--cors-any` opens reads only.
 
 Routes (the backend of the argus-studio `/proof` view):
