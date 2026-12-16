@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `GET /run/{run_id}/stream` re-attaches to a `/run/stream` run: it replays the run's NDJSON frames from `start`,
+  then follows live ones until the run ends, for any number of watchers at once. A finished run is replayed and the
+  stream closes; a run this process isn't running and didn't end in the last 15 minutes is `404`, naming
+  `/report/{run_id}`. The log per run keeps the first frame and the last 1000. `POST /run/stream` answers with an
+  `X-Run-Id` header (exposed to CORS clients), and `/health` lists `run_reattach` in `capabilities`.
 - Property-based tests (Hypothesis, a dev-only dependency) for the PNG metadata reader, the image gate, the verdict
   roll-up and review step, the archive's path check and the pass-rate statistics, and a model-based test of review,
   refinement and archive passes over a stored report. CI runs a fixed example set; `HYPOTHESIS_PROFILE=deep` hunts
@@ -16,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A `/run/stream` run no longer depends on its client: it starts as soon as the request is accepted and runs to the
+  end in its own thread, and a client that disconnects only stops watching. A client that left before the first
+  frame used to keep the run from starting.
 - **Python 3.12 is the floor; 3.11 is dropped** (`requires-python = ">=3.12"`, was `>=3.11`; #238). The image builds
   `FROM python:3.13-slim` in both stages (was 3.11), CI tests 3.12 and 3.13 (was 3.11, 3.12 and 3.13), the release's
   install check runs on 3.12 and 3.13, the `score-imports` job resolves and imports the `[score]` extra on 3.13, and
