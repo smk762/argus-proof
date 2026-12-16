@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release: a re-run that rebuilt a file PyPI already holds with other bytes now fails before uploading, instead of
   being skipped as already published.
 - Demo deploy: a push deploys only a `v*` tag, in the job's condition as well as its trigger.
+- Demo deploy: a dispatch from a branch named `DEV` or a tag named `V1` no longer deploys. GitHub's `==` ignores
+  case, so the job now checks the exact ref before any step has the deploy secrets.
 - Archive: the check that a restored image lands inside its run directory now reads the path only once it is
   resolved until it stops changing, and a path that cannot be resolved, or that the OS cannot follow, is refused
   instead of raising. The answer is the same on Python 3.11, 3.12 and 3.13 (#233).

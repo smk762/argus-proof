@@ -3,6 +3,7 @@ that run only for reviewed refs."""
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -123,3 +124,23 @@ def test_the_demo_deploys_only_reviewed_refs(event_name: str, ref: str, event: d
     # pack-argus-proof-46095b1d0c, pack-argus-proof-375f4b35eb, pack-argus-proof-606c089781).
     github = {"event_name": event_name, "ref": ref, "repository": "smk762/argus-proof", "event": event}
     assert condition(_jobs("pages.yml")["deploy"]["if"], github) is deploys
+
+
+def _exact_ref_step() -> dict:
+    steps = _jobs("pages.yml")["deploy"]["steps"]
+    assert steps[0]["if"] == "github.event_name != 'workflow_run'"  # first, before any step has the secrets
+    return steps[0]
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/DEV", "refs/heads/Dev", "refs/tags/V1.2.3"])
+def test_a_ref_that_matches_dev_or_a_tag_only_ignoring_case_is_refused(tmp_path: Path, ref: str) -> None:
+    # GitHub's `==` and startsWith ignore case, so the job's gate lets these through; the exact check must stop them.
+    github = {"event_name": "workflow_dispatch", "ref": ref, "repository": "smk762/argus-proof", "event": {}}
+    assert condition(_jobs("pages.yml")["deploy"]["if"], github) is True
+    with pytest.raises(subprocess.CalledProcessError):
+        run_step(_exact_ref_step()["run"], tmp_path, {"GITHUB_REF": ref}, {})
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/dev", "refs/tags/v1.2.3"])
+def test_the_exact_ref_check_lets_dev_and_release_tags_deploy(tmp_path: Path, ref: str) -> None:
+    assert run_step(_exact_ref_step()["run"], tmp_path, {"GITHUB_REF": ref}, {}) == {}

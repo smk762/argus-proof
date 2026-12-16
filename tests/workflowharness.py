@@ -26,12 +26,26 @@ def load(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
+class _NoCase(str):
+    """A context string: GitHub's `==` and `!=` ignore case, so `refs/heads/DEV` equals `'refs/heads/dev'` there."""
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, str) and self.lower() == other.lower()
+
+    def __ne__(self, other: object) -> bool:
+        return not self == other
+
+    __hash__ = str.__hash__
+
+
 class _Context(dict):
     """A GitHub expression context: `a.b.c` lookups, and a missing key reads as empty (as GitHub's null does)."""
 
     def __getattr__(self, key: str) -> Any:
         value = self.get(key, _Context())
-        return _Context(value) if isinstance(value, dict) else value
+        if isinstance(value, dict):
+            return _Context(value)
+        return _NoCase(value) if isinstance(value, str) else value
 
 
 # The subset of the expression language the workflows' conditions use. Anything else fails the test rather than
