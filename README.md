@@ -93,6 +93,17 @@ argus-proof serve --read-only          # replay/demo mode: serve stored reports,
 curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof","version":"...","read_only":false,"capabilities":["report_manifest"]}
 ```
 
+**Writes need a token off loopback.** Every route whose method isn't `GET`, `HEAD` or `OPTIONS` (`/run/stream`,
+`/score`, `PUT /report/{run_id}`, HITL, refine, the devmode `/purge` routes) takes `Authorization: Bearer
+$ARGUS_PROOF_API_TOKEN` (argus-cortex ADR-0012, [ADR 0019](docs/adr/0019-require-a-service-token-for-write-routes-off-loopback.md)):
+a missing or wrong token is a `401`. With the variable unset those routes answer `503`, unless `serve` binds loopback
+(its default), where they stay open; once it is set it is required there too. **The Docker image binds `0.0.0.0`
+inside the container, so a Docker deployment that takes writes must set it.** `serve --host <non-loopback>` warns
+when it is unset. Read-only mode and the cross-site guard answer first, with a `403`. `/health` reports
+`api_token_required`, so a client can ask for the token before a refused write; argus-studio and argus-mint send it
+as the suite-wide `ARGUS_PROOF_API_TOKEN`. CORS and `PROOF_TRUSTED_HOSTS` only decide which browser pages may call
+proof: a bare `--cors` allows the localhost studio origin, never every origin, and `--cors-any` opens reads only.
+
 Routes (the backend of the argus-studio `/proof` view):
 
 ```
@@ -349,7 +360,7 @@ start, and a CLI run stops. A typo no longer reads as "safety scorer not configu
 
 **Health.** `GET /health` answers argus-cortex's `ServiceHealth`: `service`, `version`, `status`, `started_at`,
 `wire` (`{"proof_version": ...}`), `capabilities`, `checks`, `read_only`, `build` and `peer`, with proof's `devmode`
-beside them. The fields it had before are unchanged. Proof has no loading phase and probes no dependency there, so
+and `api_token_required` beside them. The fields it had before are unchanged. Proof has no loading phase and probes no dependency there, so
 `status` is `ok` and `checks` is empty; `GET /health?checks=0` is the same body.
 
 **Compose labels.** Proof ships no compose file (argus-studio's stack runs it). A compose file that runs it should

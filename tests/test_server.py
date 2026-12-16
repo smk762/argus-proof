@@ -13,12 +13,12 @@ from argus_proof.server import create_app
 
 @pytest.fixture
 def client() -> TestClient:
-    return TestClient(create_app(cors=True))
+    return TestClient(create_app(open_without_token=True, cors=True))
 
 
 @pytest.fixture
 def report_client(tmp_path) -> TestClient:
-    return TestClient(create_app(reports_dir=str(tmp_path)))
+    return TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path)))
 
 
 @pytest.fixture
@@ -75,7 +75,7 @@ def test_health_is_the_suite_service_health(client: TestClient, read_only_client
 def test_health_names_the_peer_and_build_it_was_told(monkeypatch, tmp_path) -> None:  # noqa: ANN001
     monkeypatch.setenv("ARGUS_PEER", "proof")
     monkeypatch.setenv("ARGUS_BUILD", "abc1234")
-    body = TestClient(create_app(reports_dir=str(tmp_path))).get("/health").json()
+    body = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path))).get("/health").json()
     assert (body["peer"], body["build"]) == ("proof", "abc1234")
 
 
@@ -85,7 +85,7 @@ def test_a_malformed_peer_url_stops_the_server_at_startup(name: str, monkeypatch
 
     monkeypatch.setenv(name, "made-up-host:8000")
     with pytest.raises(PeerRefused, match=name) as refused:
-        create_app(reports_dir=str(tmp_path))
+        create_app(open_without_token=True, reports_dir=str(tmp_path))
     assert "made-up-host" not in str(refused.value)
 
 
@@ -123,11 +123,11 @@ def test_read_only_resolves_from_env(monkeypatch, tmp_path) -> None:  # noqa: AN
     """The demo host enables the mode via $ARGUS_PROOF_READ_ONLY, not a kwarg;
     an explicit kwarg (the --no-read-only path) still overrides the env."""
     monkeypatch.setenv("ARGUS_PROOF_READ_ONLY", "1")
-    env_app = TestClient(create_app(reports_dir=str(tmp_path)))  # no kwarg -> reads env
+    env_app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path)))  # no kwarg -> reads env
     assert env_app.get("/health").json()["read_only"] is True
     assert env_app.post("/run/stream", json={"lora": "l", "base_checkpoint": "c", "prompt": "p"}).status_code == 403
     # explicit read_only=False wins over the truthy env var
-    off_app = TestClient(create_app(reports_dir=str(tmp_path), read_only=False))
+    off_app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path), read_only=False))
     assert off_app.get("/health").json()["read_only"] is False
     assert off_app.put("/report/run-1", json=_report("run-1")).status_code == 200
 
@@ -138,9 +138,12 @@ def test_read_only_unrecognised_env_refuses_to_start(monkeypatch, tmp_path) -> N
     (argus-cortex 0.21). A recognised falsy spelling resolves off."""
     monkeypatch.setenv("ARGUS_PROOF_READ_ONLY", "enabled")  # plausible typo, not in the truthy set
     with pytest.raises(ValueError, match="ARGUS_PROOF_READ_ONLY"):
-        create_app(reports_dir=str(tmp_path))
+        create_app(open_without_token=True, reports_dir=str(tmp_path))
     monkeypatch.setenv("ARGUS_PROOF_READ_ONLY", "off")  # explicit falsy spelling
-    assert TestClient(create_app(reports_dir=str(tmp_path))).get("/health").json()["read_only"] is False
+    assert (
+        TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path))).get("/health").json()["read_only"]
+        is False
+    )
 
 
 def test_read_only_403_keeps_cors_headers(tmp_path) -> None:  # noqa: ANN001
@@ -172,14 +175,14 @@ def test_a_bare_cors_flag_does_not_let_any_site_read(client: TestClient) -> None
 
 def test_cors_origins_come_from_the_environment(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setenv("PROOF_CORS_ORIGINS", "http://studio.local/, https://proof.example")
-    app = TestClient(create_app(reports_dir=str(tmp_path)))
+    app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path)))
     for origin in ("http://studio.local", "https://proof.example", "http://localhost:3000"):
         assert app.get("/health", headers={"Origin": origin}).headers["access-control-allow-origin"] == origin
     assert "access-control-allow-origin" not in app.get("/health", headers={"Origin": "https://evil.example"}).headers
 
 
 def test_any_origin_is_an_opt_in_without_credentials(tmp_path) -> None:  # noqa: ANN001
-    resp = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True)).get(
+    resp = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path), cors_allow_any=True)).get(
         "/health", headers={"Origin": "https://anyone.example"}
     )
     assert resp.headers["access-control-allow-origin"] == "*"
@@ -189,7 +192,7 @@ def test_any_origin_is_an_opt_in_without_credentials(tmp_path) -> None:  # noqa:
 def test_wildcard_cors_does_not_let_any_site_send_credentialed_writes(tmp_path) -> None:  # noqa: ANN001
     """Wildcard CORS is actually installed, and a foreign origin still cannot purge
     (audit pack-argus-proof-5434e48957)."""
-    app = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True, devmode=True))
+    app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path), cors_allow_any=True, devmode=True))
     origin = "https://evil.example"
     preflight = app.options(
         "/purge",
@@ -206,7 +209,9 @@ def test_wildcard_cors_does_not_let_any_site_send_credentialed_writes(tmp_path) 
 
 
 def test_explicit_cors_origins_echo_with_credentials(tmp_path) -> None:  # noqa: ANN001
-    app = TestClient(create_app(reports_dir=str(tmp_path), cors=True, cors_origins=["http://studio.local"]))
+    app = TestClient(
+        create_app(open_without_token=True, reports_dir=str(tmp_path), cors=True, cors_origins=["http://studio.local"])
+    )
     resp = app.get("/health", headers={"Origin": "http://studio.local"})
     assert resp.headers["access-control-allow-origin"] == "http://studio.local"
     assert resp.headers["access-control-allow-credentials"] == "true"
@@ -222,7 +227,7 @@ def test_explicit_cors_origins_echo_with_credentials(tmp_path) -> None:  # noqa:
 def test_a_cross_site_write_is_refused_whatever_the_cors_setting(tmp_path, kwargs) -> None:  # noqa: ANN001
     """CORS is not a write boundary: a form POST needs no preflight, so any page a user visits could start a GPU run
     on a proof it can reach. A write from an untrusted Origin is a 403 before the route runs."""
-    app = TestClient(create_app(reports_dir=str(tmp_path), **kwargs))
+    app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path), **kwargs))
     resp = app.post("/run/stream", data={"x": "1"}, headers={"Origin": "https://evil.example"})
     assert resp.status_code == 403
     assert "cross-site" in resp.json()["detail"]
@@ -232,7 +237,9 @@ def test_trusted_writes_reach_the_route(tmp_path, monkeypatch) -> None:  # noqa:
     """No Origin (curl, the CLI), a named CORS origin, localhost studio under --cors, and a page this host serves from
     an IP literal or a PROOF_TRUSTED_HOSTS name all get past the guard (422: the empty body, not the guard)."""
     monkeypatch.setenv("PROOF_TRUSTED_HOSTS", "proof.lan")
-    app = TestClient(create_app(reports_dir=str(tmp_path), cors=True, cors_origins=["http://studio.local"]))
+    app = TestClient(
+        create_app(open_without_token=True, reports_dir=str(tmp_path), cors=True, cors_origins=["http://studio.local"])
+    )
     for headers in (
         {},
         {"Origin": "http://studio.local"},
@@ -245,13 +252,13 @@ def test_trusted_writes_reach_the_route(tmp_path, monkeypatch) -> None:  # noqa:
 
 def test_a_same_host_page_on_an_untrusted_name_is_refused(tmp_path) -> None:  # noqa: ANN001
     """DNS rebinding sends the attacker's name as both Origin and Host: a name must be listed to be trusted."""
-    app = TestClient(create_app(reports_dir=str(tmp_path)))
+    app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path)))
     headers = {"Origin": "http://rebind.example:8104", "Host": "rebind.example:8104"}
     assert app.post("/run/stream", json={}, headers=headers).status_code == 403
 
 
 def test_the_wildcard_opens_reads_not_writes(tmp_path) -> None:  # noqa: ANN001
-    app = TestClient(create_app(reports_dir=str(tmp_path), cors_allow_any=True))
+    app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path), cors_allow_any=True))
     assert app.get("/health", headers={"Origin": "https://anyone.example"}).status_code == 200
     assert app.post("/run/stream", json={}, headers={"Origin": "https://anyone.example"}).status_code == 403
 
@@ -385,6 +392,7 @@ def suite_dirs(tmp_path):  # noqa: ANN201
 def suite_client(suite_dirs) -> TestClient:  # noqa: ANN001
     return TestClient(
         create_app(
+            open_without_token=True,
             reports_dir=str(suite_dirs["reports"]),
             runs_dir=str(suite_dirs["runs"]),
             exports_dir=str(suite_dirs["exports"]),
@@ -733,6 +741,7 @@ PURGE = {"confirm": "purge"}
 def dev_client(suite_dirs) -> TestClient:  # noqa: ANN001
     return TestClient(
         create_app(
+            open_without_token=True,
             reports_dir=str(suite_dirs["reports"]),
             runs_dir=str(suite_dirs["runs"]),
             exports_dir=str(suite_dirs["exports"]),
@@ -760,7 +769,7 @@ def test_purge_routes_absent_without_devmode(suite_client: TestClient, monkeypat
 
 def test_devmode_resolves_from_env(monkeypatch, tmp_path) -> None:  # noqa: ANN001
     monkeypatch.setenv("ARGUS_PROOF_DEVMODE", "1")
-    health = TestClient(create_app(reports_dir=str(tmp_path))).get("/health").json()
+    health = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path))).get("/health").json()
     assert health["devmode"] is True and "purge" in health["capabilities"]
 
 

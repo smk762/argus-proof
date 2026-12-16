@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking, for operators: every write route needs `ARGUS_PROOF_API_TOKEN` on a server that isn't bound to
+  loopback** ([ADR 0019](docs/adr/0019-require-a-service-token-for-write-routes-off-loopback.md), argus-cortex
+  ADR-0012). Every route whose method isn't `GET`, `HEAD` or `OPTIONS` (`/run/stream`, `/score`, `PUT /report/{run_id}`,
+  HITL, refine, the devmode `/purge` routes) takes `Authorization: Bearer <token>`: a missing or wrong token is a
+  `401`, and with the variable unset those routes answer `503`. **The Docker image binds `0.0.0.0` inside the
+  container, so a Docker deployment that takes writes must set it.** A `serve` bound to loopback with no token stays
+  open; once set, the token is required there too, and `serve --host` off loopback warns when it is unset. Read-only
+  mode and the cross-site guard still answer `403` first, so the public demo is unchanged. `/health` gains
+  `api_token_required`. Callers must send the token: argus-studio (`/proof`) and argus-mint (`POST /score`,
+  `POST /run/stream`). `create_app` gains `open_without_token` (default `False`).
+
 ### Added
 
 - Property-based tests (Hypothesis, a dev-only dependency) for the PNG metadata reader, the image gate, the verdict

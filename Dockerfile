@@ -95,6 +95,8 @@ ENV HOME=/home/proof
 USER proof
 
 EXPOSE 8104
-# serve binds loopback unless told otherwise; the published port needs every interface.
+# serve binds loopback unless told otherwise; the published port needs every interface. Off loopback every write
+# route needs ARGUS_PROOF_API_TOKEN as a bearer token and answers 503 until it is set (docs/adr/0019); --cors allows
+# only the localhost studio origin.
 CMD ["argus-proof", "serve", "--host", "0.0.0.0", "--port", "8104", "--cors"]
 
