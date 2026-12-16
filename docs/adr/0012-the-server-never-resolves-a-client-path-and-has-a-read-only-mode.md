@@ -62,7 +62,8 @@ Enforced by `tests/test_server.py` (`test_get_image_rejects_traversal_ids`,
 - Good: a new write route is refused in read-only mode with no extra code (#46).
 - Good: proof and curator share one write guard and one id rule (#48, #94).
 - Bad: read-only also blocks HITL and refine, which spend no GPU; the UI shows review as display-only (#46).
-- Bad: a mistyped `ARGUS_PROOF_READ_ONLY` resolves off, with a warning (#48).
+- Bad: a mistyped `ARGUS_PROOF_READ_ONLY` resolves off, with a warning (#48). Since argus-cortex 0.21 it stops the
+  server at start instead.
 
 ## When to revisit
 

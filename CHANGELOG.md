@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- argus-cortex is pinned (`>=0.22.0,<0.23`; was `>=0.20,<0.21`). A set but unrecognised `ARGUS_PROOF_READ_ONLY` or
+  `ARGUS_PROOF_DEVMODE` (`=enabled`) now stops the server at start, naming the variable, where it used to read as off.
 - Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject. They reach PyPI with the next release.
 
 ### Fixed
