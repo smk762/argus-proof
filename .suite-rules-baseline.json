@@ -56,12 +56,6 @@
    "count": 1
   },
   {
-   "rule": "data-path-join",
-   "path": "src/argus_proof/evaluate.py",
-   "text": "if candidate.suffix.lower() in IMAGE_SUFFIXES and candidate.is_file():",
-   "count": 1
-  },
-  {
    "rule": "dockerfile-user-copy",
    "path": "tests/test_must_never.py",
    "text": "created = re.compile(r\"\\buseradd\\b.*(?:--uid[ =]|-u\\s+)1000\\b.*\\s\" + name + r\"\\s*$\")",
