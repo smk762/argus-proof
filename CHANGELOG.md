@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Python 3.12 is the floor; 3.11 is dropped** (`requires-python = ">=3.12"`, was `>=3.11`; #238). The image builds
+  `FROM python:3.13-slim` in both stages (was 3.11), CI tests 3.12 and 3.13 (was 3.11, 3.12 and 3.13), the release's
+  install check runs on 3.12 and 3.13, the `score-imports` job resolves and imports the `[score]` extra on 3.13, and
+  ruff targets `py312`. The `[score]` extra was checked on 3.13 with CPU torch; the CUDA `-score` image is first built on 3.13 at release.
 - argus-cortex is pinned (`>=0.22.0,<0.23`; was `>=0.20,<0.21`). A set but unrecognised `ARGUS_PROOF_READ_ONLY` or
   `ARGUS_PROOF_DEVMODE` (`=enabled`) now stops the server at start, naming the variable, where it used to read as off.
 - Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject. They reach PyPI with the next release.
