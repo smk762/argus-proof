@@ -49,17 +49,24 @@ class _SameOriginAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def _http_only_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
-    """build_opener's handlers minus file:, ftp: and data:, so neither a backend URL nor a redirect opens those."""
+    """build_opener's handlers minus file:, ftp: and data:, so neither a backend URL nor a redirect opens those.
+
+    As in ``build_opener``, a supplied handler replaces the default of its class: added alongside it, the default
+    would run first and a caller's ``HTTPSHandler(context=...)`` or ``ProxyHandler({})`` would never take effect.
+    """
     opener = urllib.request.OpenerDirector()
-    for handler in (
-        urllib.request.ProxyHandler(),
-        urllib.request.UnknownHandler(),
-        urllib.request.HTTPHandler(),
-        urllib.request.HTTPSHandler(),
-        urllib.request.HTTPDefaultErrorHandler(),
-        urllib.request.HTTPErrorProcessor(),
-        *handlers,
-    ):
+    defaults = (
+        urllib.request.ProxyHandler,
+        urllib.request.UnknownHandler,
+        urllib.request.HTTPHandler,
+        urllib.request.HTTPSHandler,
+        urllib.request.HTTPDefaultErrorHandler,
+        urllib.request.HTTPErrorProcessor,
+    )
+    for cls in defaults:
+        if not any(isinstance(handler, cls) for handler in handlers):
+            opener.add_handler(cls())
+    for handler in handlers:
         opener.add_handler(handler)
     return opener
 
@@ -153,9 +160,14 @@ class UrllibTransport:
                 return {}
             raise BackendError(f"{self.label} returned an empty response")
         try:
-            return json.loads(raw)
+            value = json.loads(raw)
         except (json.JSONDecodeError, ValueError) as exc:
             raise BackendError(f"{self.label} returned a non-JSON response: {exc}") from exc
+        # Every endpoint the adapters call answers with an object; a list, string, number or null is a malformed
+        # reply, and failing here names it instead of a TypeError where a caller indexes it by key.
+        if not isinstance(value, dict):
+            raise BackendError(f"{self.label} returned JSON {type(value).__name__}, not an object")
+        return value
 
     def post_json(self, path: str, payload: dict) -> dict:
         raw = self._request(

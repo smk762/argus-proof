@@ -49,7 +49,8 @@ class RemoteBackend:
 
     ``base_url`` is the service root; ``api_key`` (if given) is sent as a bearer
     token. ``transport`` defaults to :class:`UrllibTransport` and is injectable for
-    testing. The endpoint must accept ``POST /generate`` with ``{"spec": <RunSpec>}``
+    testing; an injected transport carries its own headers, so passing ``api_key`` with
+    it is refused rather than dropped. The endpoint must accept ``POST /generate`` with ``{"spec": <RunSpec>}``
     and return ``{"manifest": <RunManifest>, "images": [{"seed", "image_id"?,
     "content_base64"}]}``.
     """
@@ -61,6 +62,11 @@ class RemoteBackend:
         api_key: str | None = None,
         timeout: float = 600.0,
     ) -> None:
+        if transport is not None and api_key:
+            # The key would be dropped and every request go out unauthenticated, surfacing only as remote 401s.
+            raise ValueError(
+                "RemoteBackend: api_key is only applied to the default transport; set it on the injected one"
+            )
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.transport = transport or UrllibTransport(base_url, timeout=timeout, headers=headers, label="remote")
 

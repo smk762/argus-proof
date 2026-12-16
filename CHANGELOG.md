@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HTTP backends: a JSON reply that is not an object (a list, string, number or null) is now a `BackendError` naming
+  the backend, not a `TypeError` later. `RemoteBackend` refuses `api_key` together with an injected `transport`
+  (`ValueError`), where the key was silently dropped.
 - Archive: the check that a restored image lands inside its run directory now reads the path only once it is
   resolved until it stops changing, and a path that cannot be resolved, or that the OS cannot follow, is refused
   instead of raising. The answer is the same on Python 3.11, 3.12 and 3.13 (#233).

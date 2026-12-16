@@ -69,6 +69,12 @@ def test_api_key_becomes_bearer_header() -> None:
     assert backend.transport.headers["Authorization"] == "Bearer secret"
 
 
+def test_an_api_key_with_an_injected_transport_is_refused_not_dropped() -> None:
+    # audit pack-argus-proof-d1cc475534: the key went only to the default transport, so requests left unauthenticated.
+    with pytest.raises(ValueError, match="api_key"):
+        RemoteBackend("http://svc.example", transport=FakeTransport(), api_key="secret")
+
+
 def test_generate_posts_spec_and_trusts_service_manifest(tmp_path: Path) -> None:
     transport = FakeTransport()
     result = RemoteBackend("http://svc", transport=transport).generate(_spec([1]), tmp_path / "run")
