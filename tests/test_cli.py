@@ -32,7 +32,9 @@ def test_help_lists_verbs() -> None:
     # The name opening a row of the Commands panel, not a substring anywhere in the help: "run" or "score" in another
     # verb's description would pass for a verb that is gone (audit pack-argus-proof-a015fbde55). Option rows
     # (--help) start with a dash and are not names.
-    listed = set(re.findall(r"^[^\w-]*([a-z][\w-]*)\s{2,}\S", result.output, re.MULTILINE))
+    # Colour codes stripped first: Rich colours the help when it sees CI (GITHUB_ACTIONS).
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    listed = set(re.findall(r"^[^\w-]*([a-z][\w-]*)\s{2,}\S", plain, re.MULTILINE))
     for verb in ("inspect", "run", "score", "report", "gate", "recommend", "experiment", "explore", "schema", "serve"):
         assert verb in listed, verb
     assert "audit" not in listed  # a verb that doesn't exist is not found
