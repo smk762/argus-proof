@@ -80,6 +80,8 @@ class RemoteBackend:
         allow_insecure_http: bool = False,
     ) -> None:
         if api_key:
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in api_key):
+                raise BackendError("remote backend api_key must not contain control characters")
             parts = urllib.parse.urlsplit(base_url)
             scheme = parts.scheme.lower()
             if scheme != "https":

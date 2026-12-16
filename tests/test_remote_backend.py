@@ -101,6 +101,13 @@ def test_plaintext_http_without_api_key_still_allowed() -> None:
     assert "Authorization" not in backend.transport.headers
 
 
+@pytest.mark.parametrize("bad_key", ["secret\n", "secret\r\nEvil: 1", "secret\r\n folded", "secret\x00"])
+def test_api_key_refuses_control_characters_without_leaking_token(bad_key: str) -> None:
+    with pytest.raises(BackendError, match="control characters") as exc_info:
+        RemoteBackend("https://svc.example", api_key=bad_key)
+    assert "secret" not in str(exc_info.value)
+
+
 def test_generate_posts_spec_and_trusts_service_manifest(tmp_path: Path) -> None:
     transport = FakeTransport()
     result = RemoteBackend("http://svc", transport=transport).generate(_spec([1]), tmp_path / "run")
