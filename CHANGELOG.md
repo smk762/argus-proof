@@ -500,7 +500,9 @@ identity references that are copies of training images are refused; and argus-co
   (#58), like curator's `RESPONSE_ONLY`: the `EvalReport` tree, `RunManifest`, `ReportSummary`,
   the stream frames, `GateResult`, `RejectArchive` and the grid plan. Models a client
   builds (`RunSpec`, the configs, `SamplingParams`, `RejectReason`, `ProgressEvent`) are
-  unchanged. Payloads and validation are the same; generated client types get stricter.
+  unchanged. The payloads proof sends and the Python models' validation are the same. A consumer that validates
+  against `schema/proof-wire.schema.json` (or uses generated client types) now rejects one of these payloads that
+  omits such a field; proof never sends one. This shipped as part of wire 1.4, marked additive for that reason.
 
 ### Fixed
 - **A run is refused instead of silently dropping a value** (#60) when the template
