@@ -19,9 +19,11 @@ hashes it reports. Credentials are an ``Authorization: Bearer`` header via
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import os
 import shutil
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 import structlog
@@ -44,14 +46,28 @@ logger = structlog.get_logger()
 BACKEND_NAME = "remote"
 
 
+def _is_loopback_host(hostname: str | None) -> bool:
+    """Return whether *hostname* refers to a local loopback interface."""
+    if not hostname:
+        return False
+    host = hostname.lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class RemoteBackend:
     """Generate via a hosted endpoint that speaks the proof wire.
 
     ``base_url`` is the service root; ``api_key`` (if given) is sent as a bearer
-    token. ``transport`` defaults to :class:`UrllibTransport` and is injectable for
-    testing. The endpoint must accept ``POST /generate`` with ``{"spec": <RunSpec>}``
-    and return ``{"manifest": <RunManifest>, "images": [{"seed", "image_id"?,
-    "content_base64"}]}``.
+    token and requires ``https://`` unless the target is loopback or
+    ``allow_insecure_http=True``. ``transport`` defaults to :class:`UrllibTransport`
+    and is injectable for testing. The endpoint must accept ``POST /generate`` with
+    ``{"spec": <RunSpec>}`` and return ``{"manifest": <RunManifest>, "images":
+    [{"seed", "image_id"?, "content_base64"}]}``.
     """
 
     def __init__(
@@ -60,7 +76,25 @@ class RemoteBackend:
         transport: Transport | None = None,
         api_key: str | None = None,
         timeout: float = 600.0,
+        *,
+        allow_insecure_http: bool = False,
     ) -> None:
+        if api_key:
+            parts = urllib.parse.urlsplit(base_url)
+            scheme = parts.scheme.lower()
+            if scheme != "https":
+                if scheme == "http" and (allow_insecure_http or _is_loopback_host(parts.hostname)):
+                    pass
+                elif scheme == "http":
+                    raise BackendError(
+                        f"remote backend refuses to send api_key over plaintext HTTP to {base_url!r}; "
+                        "use https://, or pass allow_insecure_http=True / set PROOF_REMOTE_ALLOW_HTTP=1 "
+                        "for a trusted LAN"
+                    )
+                else:
+                    raise BackendError(
+                        f"remote backend requires an https:// base_url when api_key is set, not {base_url!r}"
+                    )
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.transport = transport or UrllibTransport(base_url, timeout=timeout, headers=headers, label="remote")
 
