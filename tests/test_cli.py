@@ -25,6 +25,22 @@ def test_serve_binds_loopback_unless_a_host_is_given(monkeypatch: pytest.MonkeyP
     assert wider.exit_code == 0 and bound["host"] == "0.0.0.0"
 
 
+def test_serve_bounds_the_graceful_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An open /run/stream must not hold a stop open without limit (uvicorn's default)."""
+    import uvicorn
+
+    bound: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda application, **kw: bound.update(kw))
+    monkeypatch.setattr("argus_proof.server.create_app", lambda **kw: object())
+    monkeypatch.delenv("ARGUS_PROOF_GRACEFUL_TIMEOUT", raising=False)
+    assert runner.invoke(app, ["serve"]).exit_code == 0 and bound["timeout_graceful_shutdown"] == 5
+    assert runner.invoke(app, ["serve", "--graceful-timeout", "2"]).exit_code == 0
+    assert bound["timeout_graceful_shutdown"] == 2
+    monkeypatch.setenv("ARGUS_PROOF_GRACEFUL_TIMEOUT", "7")
+    assert runner.invoke(app, ["serve"]).exit_code == 0 and bound["timeout_graceful_shutdown"] == 7
+    assert runner.invoke(app, ["serve", "--graceful-timeout", "-1"]).exit_code != 0
+
+
 def test_help_lists_verbs() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0

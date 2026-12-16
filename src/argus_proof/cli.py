@@ -762,6 +762,14 @@ def serve(
         "--devmode/--no-devmode",
         help="Register the /purge routes that delete runs and their reports (default: $ARGUS_PROOF_DEVMODE).",
     ),
+    graceful_timeout: int = Option(
+        5,
+        "--graceful-timeout",
+        min=0,
+        envvar="ARGUS_PROOF_GRACEFUL_TIMEOUT",
+        help="Seconds a stop waits for open responses (a /run/stream watcher) before closing them and running the"
+        " shutdown, which then waits up to 300 s for runs still going. The container's stop grace must exceed both.",
+    ),
 ) -> None:
     """Start the argus-proof micro-server (FastAPI) on :8104."""
     try:
@@ -776,7 +784,9 @@ def serve(
     application = create_app(
         cors=cors, cors_origins=cors_origin or None, cors_allow_any=cors_any, read_only=read_only, devmode=devmode
     )
-    uvicorn.run(application, host=host, port=port)
+    # Bounded: uvicorn otherwise waits without limit for open responses before the lifespan shutdown, and a
+    # /run/stream response stays open for its whole run, so an orchestrator's stop grace kills the process first.
+    uvicorn.run(application, host=host, port=port, timeout_graceful_shutdown=graceful_timeout)
 
 
 if __name__ == "__main__":

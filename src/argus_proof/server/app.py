@@ -128,6 +128,10 @@ ENV_TRUSTED_HOSTS = "PROOF_TRUSTED_HOSTS"
 # Browser origins a bare --cors allows: the argus-studio dev frontend.
 _LOCALHOST_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
+# How long shutdown waits for /run/stream runs still going (a client that left doesn't hold the request open, so
+# nothing else would), in seconds. Runs past it are cut off: a hung engine can't hold the process open forever.
+RUN_DRAIN_TIMEOUT_S = 300.0
+
 # The body a /purge request must carry (same as argus-darkroom's).
 _PURGE_CONFIRM = {"confirm": "purge"}
 
@@ -331,6 +335,17 @@ def create_app(
     read_only = env_flag(ENV_READ_ONLY) if read_only is None else read_only
     devmode = env_flag(ENV_DEVMODE) if devmode is None else devmode
 
+    # run_ids whose /run/stream worker is still going. A worker outlives its response (a client that left, or a
+    # stream uvicorn's graceful-shutdown timeout cancelled): shutdown waits for these (see _drain_runs).
+    running: set[str] = set()
+    running_changed = threading.Condition()
+
+    def _drain_runs(timeout: float) -> None:
+        """Wait up to *timeout* seconds for the runs still going to end and store their reports."""
+        with running_changed:
+            if not running_changed.wait_for(lambda: not running, timeout):
+                logger.warning("shutdown.runs_cut_off", runs=sorted(running), timeout_s=timeout)
+
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         # With ARGUS_GPU_BROKER_URL set, proof is argus-iris's tenant from startup, not from its first lease, and
@@ -340,7 +355,12 @@ def create_app(
             yield
             return
         async with aregistered(gpu.default_coordinator()):
-            yield
+            try:
+                yield
+            finally:
+                # Runs whose clients left hold no request open, so the server would stop under them: let them finish
+                # (and give back their GPU leases) before signing off the broker.
+                await asyncio.to_thread(_drain_runs, RUN_DRAIN_TIMEOUT_S)
 
     app = FastAPI(
         title="Argus Proof",
@@ -584,10 +604,15 @@ def create_app(
             finally:
                 _release_run(run_id)  # before the sentinel: a client that saw the end can purge
                 emit(None)  # sentinel: stream is over
+                with running_changed:
+                    running.discard(run_id)
+                    running_changed.notify_all()
 
         async def stream():
             nonlocal started
             started = True
+            with running_changed:  # before the worker is queued, so a drain can't miss it
+                running.add(run_id)
             worker = loop.run_in_executor(None, work)
             try:
                 while True:

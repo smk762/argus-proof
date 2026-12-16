@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A stop (`SIGTERM`) no longer waits without limit while a `/run/stream` response is open, which let Docker's 10 s
+  stop grace kill the server mid-run. `argus-proof serve` now closes open responses after `--graceful-timeout`
+  seconds (default 5, `ARGUS_PROOF_GRACEFUL_TIMEOUT`), and the shutdown then waits up to 300 s for runs still going,
+  so they store their reports and release their GPU leases before proof signs off the GPU broker; a run past that is
+  cut off. A run whose client had disconnected was not waited for at all. Give the container a stop grace above both
+  (`docker stop -t 330`, compose `stop_grace_period: 330s`; README "Stopping").
 - Archive: the check that a restored image lands inside its run directory now reads the path only once it is
   resolved until it stops changing, and a path that cannot be resolved, or that the OS cannot follow, is refused
   instead of raising. The answer is the same on Python 3.11, 3.12 and 3.13 (#233).
