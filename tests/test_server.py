@@ -224,13 +224,25 @@ def test_explicit_cors_origins_echo_with_credentials(tmp_path) -> None:  # noqa:
     [{}, {"cors": True}, {"cors_allow_any": True}, {"cors": True, "cors_origins": ["http://studio.local"]}],
     ids=["no-cors", "cors", "cors-any", "named"],
 )
-def test_a_cross_site_write_is_refused_whatever_the_cors_setting(tmp_path, kwargs) -> None:  # noqa: ANN001
+def test_a_cross_site_write_is_refused_whatever_the_cors_setting(tmp_path, kwargs, monkeypatch) -> None:  # noqa: ANN001
     """CORS is not a write boundary: a form POST needs no preflight, so any page a user visits could start a GPU run
     on a proof it can reach. A write from an untrusted Origin is a 403 before the route runs."""
-    app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path), **kwargs))
+    backend = _fake_backend(monkeypatch)
+    reports, runs = tmp_path / "reports", tmp_path / "runs"
+    app = TestClient(create_app(open_without_token=True, reports_dir=str(reports), runs_dir=str(runs), **kwargs))
     resp = app.post("/run/stream", data={"x": "1"}, headers={"Origin": "https://evil.example"})
     assert resp.status_code == 403
     assert "cross-site" in resp.json()["detail"]
+    # A run the route would accept is refused too, and nothing ran: no generation, no run dir, no report.
+    run = {"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "p", "seeds": [1], "run_id": "x1"}
+    resp = app.post("/run/stream", json=run, headers={"Origin": "https://evil.example"})
+    assert resp.status_code == 403
+    assert "cross-site" in resp.json()["detail"]
+    assert backend.generated == []
+    assert not (runs / "x1").exists() and not (reports / "x1.json").exists()
+    # The same body without the hostile Origin runs, so the 403 above was the guard's.
+    assert '"complete"' in app.post("/run/stream", json=run).text
+    assert backend.generated
 
 
 def test_trusted_writes_reach_the_route(tmp_path, monkeypatch) -> None:  # noqa: ANN001
@@ -259,8 +271,15 @@ def test_a_same_host_page_on_an_untrusted_name_is_refused(tmp_path) -> None:  # 
 
 def test_the_wildcard_opens_reads_not_writes(tmp_path) -> None:  # noqa: ANN001
     app = TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path), cors_allow_any=True))
-    assert app.get("/health", headers={"Origin": "https://anyone.example"}).status_code == 200
-    assert app.post("/run/stream", json={}, headers={"Origin": "https://anyone.example"}).status_code == 403
+    origin = {"Origin": "https://anyone.example"}
+    read = app.get("/health", headers=origin)
+    assert read.status_code == 200
+    assert read.headers["access-control-allow-origin"] == "*"  # any origin may read, credential-less
+    assert read.headers.get("access-control-allow-credentials") != "true"
+    write = app.post("/run/stream", json={}, headers=origin)
+    assert write.status_code == 403
+    assert "cross-site" in write.json()["detail"]  # refused by the origin guard, not by the route
+    assert app.post("/run/stream", json={}).status_code == 422  # without the Origin it reaches the route
 
 
 def test_put_get_and_list_report(report_client: TestClient) -> None:
@@ -440,12 +459,15 @@ def test_export_reads_stay_off_the_event_loop(suite_client: TestClient, monkeypa
 
     monkeypatch.setattr(grid, "read_export_prompts", prompts)
     _fake_backend(monkeypatch)
+    before = len(saw)
     frames = _stream_frames(
         suite_client,
         {"lora": "subject.safetensors", "base_checkpoint": "sdxl.safetensors", "export": "rufina", "seeds": [1]},
     )
     assert frames[-1]["type"] == "complete"
-    assert not any(saw)
+    # The run read the export's manifest and prompts (something was recorded), and none of it on the loop.
+    new = saw[before:]
+    assert new and not any(new)
 
 
 def test_list_exports_unconfigured_is_empty(report_client: TestClient, monkeypatch) -> None:  # noqa: ANN001
@@ -657,6 +679,105 @@ def test_run_stream_success_clears_a_stale_failure_marker(suite_client, suite_di
     )
     assert frames[-1]["type"] == "complete"
     assert not (run_dir / FAILURE_NAME).exists()
+
+
+def test_run_stream_refuses_a_run_id_that_already_has_a_report(suite_client, suite_dirs, monkeypatch) -> None:  # noqa: ANN001
+    """A client-supplied run_id never overwrites a stored report (and its review) or mixes a new grid into a finished
+    run dir: 409 before anything generates (audit pack-argus-proof-18fd69af9d)."""
+    backend = _fake_backend(monkeypatch)
+    run = {"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "hi", "seeds": [1], "run_id": "r-1"}
+    assert _stream_frames(suite_client, run)[-1]["type"] == "complete"
+    stored = (suite_dirs["reports"] / "r-1.json").read_text()
+    generated = len(backend.generated)
+
+    resp = suite_client.post("/run/stream", json={**run, "seeds": [2, 3]})
+    assert resp.status_code == 409 and "already exists" in resp.json()["detail"]
+    assert len(backend.generated) == generated
+    assert (suite_dirs["reports"] / "r-1.json").read_text() == stored
+    # The refusal released its claim: a fresh id runs at once.
+    assert _stream_frames(suite_client, {**run, "run_id": "r-2"})[-1]["type"] == "complete"
+
+
+def test_run_stream_refuses_a_run_id_whose_run_dir_finished_without_a_report(
+    suite_client, suite_dirs, monkeypatch
+) -> None:  # noqa: ANN001
+    """A run dir holding a manifest is a finished generation (say, its scoring failed): a new run would mix into it."""
+    backend = _fake_backend(monkeypatch)
+    run_dir = suite_dirs["runs"] / "half-1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text("{}", encoding="utf-8")
+    resp = suite_client.post(
+        "/run/stream",
+        json={"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "hi", "run_id": "half-1"},
+    )
+    assert resp.status_code == 409
+    assert backend.generated == []
+
+
+def test_run_stream_refuses_a_run_id_that_is_still_reattachable(suite_client, monkeypatch) -> None:  # noqa: ANN001
+    """A run whose log ``GET /run/{id}/stream`` still serves is refused while it is open (its worker releases the
+    claim just before it closes the log) and once it ended other than in ``error``; a run that ended in ``error``
+    may be run again under its id, replacing its log."""
+    backend = _fake_backend(monkeypatch)
+    logs = suite_client.app.state.run_logs
+    run = {"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "hi", "seeds": [1]}
+
+    live = logs.open("live-1")
+    live.publish({"run_id": "live-1", "type": "start", "total": 1})
+    resp = suite_client.post("/run/stream", json={**run, "run_id": "live-1"})
+    assert resp.status_code == 409 and "already exists" in resp.json()["detail"]
+    assert logs.get("live-1") is live  # its watchers keep their log
+    live.publish({"run_id": "live-1", "type": "complete"})
+    live.close()
+    assert suite_client.post("/run/stream", json={**run, "run_id": "live-1"}).status_code == 409
+    assert backend.generated == []
+
+    failed = logs.open("failed-1")
+    failed.publish({"run_id": "failed-1", "type": "error", "message": "boom"})
+    failed.close()
+    assert _stream_frames(suite_client, {**run, "run_id": "failed-1"})[-1]["type"] == "complete"
+    assert logs.get("failed-1") is not failed
+
+
+def test_run_stream_retries_a_failed_run_before_its_log_closes_and_one_that_published_nothing(
+    suite_client, monkeypatch
+) -> None:  # noqa: ANN001
+    """A worker releases its claim just before it closes its log, so a client retrying as soon as it reads ``error``
+    isn't refused; nor is a run whose thread never started (an empty log)."""
+    _fake_backend(monkeypatch)
+    logs = suite_client.app.state.run_logs
+    run = {"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "hi", "seeds": [1]}
+
+    closing = logs.open("closing-1")
+    closing.publish({"run_id": "closing-1", "type": "error", "message": "boom"})  # released, not yet closed
+    assert _stream_frames(suite_client, {**run, "run_id": "closing-1"})[-1]["type"] == "complete"
+
+    empty = logs.open("empty-1")
+    empty.close()
+    assert _stream_frames(suite_client, {**run, "run_id": "empty-1"})[-1]["type"] == "complete"
+
+
+def test_run_stream_releases_its_claim_when_the_existence_check_raises(suite_client, monkeypatch) -> None:  # noqa: ANN001
+    """An unreadable reports dir is a 500 for that request, not a run_id held as "already generating" until a
+    restart."""
+    from argus_proof.reports import ReportStore
+
+    _fake_backend(monkeypatch)
+    run = {"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "hi", "seeds": [1], "run_id": "p-1"}
+
+    has = ReportStore.has
+    broken = [True]
+
+    def denied(self, run_id: str) -> bool:  # noqa: ANN001
+        if broken:
+            raise PermissionError(13, "Permission denied")
+        return has(self, run_id)
+
+    monkeypatch.setattr(ReportStore, "has", denied)
+    with pytest.raises(PermissionError):
+        suite_client.post("/run/stream", json=run)
+    broken.clear()
+    assert _stream_frames(suite_client, run)[-1]["type"] == "complete"
 
 
 def test_run_stream_without_prompt_or_export_400(suite_client: TestClient) -> None:
@@ -969,3 +1090,18 @@ def test_run_stream_defaults_score_everything_under_the_default_gate(suite_clien
 def test_run_stream_refuses_a_bad_scoring_choice(suite_client: TestClient, bad: dict) -> None:
     payload = {"lora": "l", "base_checkpoint": "c", "prompt": "p", **bad}
     assert suite_client.post("/run/stream", json=payload).status_code == 422
+
+
+def test_the_readme_health_example_matches_the_server(tmp_path) -> None:  # noqa: ANN001
+    """The Serve section's /health example shows what a default writable server answers (audit
+    pack-argus-proof-be64801f60): a client gating features on ``capabilities`` reads it."""
+    import re
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    example = next(line for line in readme.splitlines() if line.startswith("curl -s localhost:8104/health"))
+    shown = json.loads(re.search(r'"capabilities":(\[[^\]]*\])', example).group(1))
+    body = TestClient(create_app(reports_dir=str(tmp_path))).get("/health").json()
+    assert shown == body["capabilities"]
+    for key in ("read_only", "devmode"):
+        assert f'"{key}":{json.dumps(body[key])}' in example, key

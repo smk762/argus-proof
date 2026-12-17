@@ -181,6 +181,10 @@ class ReportStore:
             summaries.append(summarise_report(report))
         return summaries
 
+    def has(self, run_id: str) -> bool:
+        """Whether a report is stored for *run_id* (readable or not)."""
+        return self._path(run_id).is_file()
+
     def get(self, run_id: str) -> EvalReport:
         """Load one report; raise :class:`FileNotFoundError` if it isn't stored."""
         path = self._path(run_id)

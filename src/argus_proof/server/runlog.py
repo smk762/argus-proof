@@ -67,6 +67,12 @@ class RunLog:
     def finished(self) -> bool:
         return self.ended_at is not None
 
+    @property
+    def last(self) -> dict | None:
+        """The newest frame published, or ``None`` before the first."""
+        with self._lock:
+            return self._frames[-1] if self._frames else None
+
     def publish(self, frame: dict) -> None:
         """Append *frame* (from any thread) and wake every watcher."""
         with self._lock:

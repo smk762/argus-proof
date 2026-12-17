@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `/run/stream` refuses (`409`) a client-supplied `run_id` that already has a stored report or a finished run dir,
+  image and speech runs alike, instead of overwriting the report (and its HITL review and refinement) and mixing a new
+  grid into the old run dir, or a run `GET /run/{run_id}/stream` can still re-attach to (unless it ended in
+  `error`). A run whose generation failed may still be run again under its id.
 - HTTP backends: a JSON reply that is not an object (a list, string, number or null) is now a `BackendError` naming
   the backend, not a `TypeError` later. `RemoteBackend` refuses `api_key` together with an injected `transport`
   (`ValueError`), where the key was silently dropped.
