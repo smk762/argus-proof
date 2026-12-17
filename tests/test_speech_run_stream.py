@@ -42,7 +42,12 @@ def speech(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         echo_mod.EchoClient, "from_env", classmethod(lambda cls, engine="xtts", **kw: fake.client(**kw))
     )
     client = TestClient(
-        create_app(reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs"), exports_dir=str(exports))
+        create_app(
+            open_without_token=True,
+            reports_dir=str(tmp_path / "reports"),
+            runs_dir=str(tmp_path / "runs"),
+            exports_dir=str(exports),
+        )
     )
     return {"client": client, "echo": fake, "runs": tmp_path / "runs"}
 

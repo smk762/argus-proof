@@ -146,7 +146,9 @@ def test_what_the_server_sends_has_every_field_the_schema_requires(tmp_path, mon
     from argus_proof.server import create_app
 
     monkeypatch.setattr(evaluate, "backend_from_env", lambda *a, **k: FakeBackend())
-    client = TestClient(create_app(reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs")))
+    client = TestClient(
+        create_app(open_without_token=True, reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs"))
+    )
     defs = wire_schema()["$defs"]
 
     def check(model: str, payload: object) -> None:
@@ -223,7 +225,9 @@ def test_the_error_frame_is_a_stream_frame(tmp_path, monkeypatch) -> None:  # no
         raise evaluate.EvaluateError("no backend")
 
     monkeypatch.setattr(evaluate, "backend_from_env", boom)
-    client = TestClient(create_app(reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs")))
+    client = TestClient(
+        create_app(open_without_token=True, reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs"))
+    )
     resp = client.post("/run/stream", json={"lora": "l", "base_checkpoint": "c", "prompt": "p"})
     frames = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
     assert frames[-1]["type"] == "error"
