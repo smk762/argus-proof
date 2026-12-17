@@ -90,7 +90,7 @@ argus-proof serve --port 8104 --cors   # peer to lens :8100, curator :8101, quar
 argus-proof serve --cors-origin https://studio.example   # + a named origin (or PROOF_CORS_ORIGINS, comma-separated)
 PROOF_TRUSTED_HOSTS=proof.lan argus-proof serve   # a page served from http://proof.lan:8104 may write too
 argus-proof serve --read-only          # replay/demo mode: serve stored reports, 403 live eval + writes
-curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof","version":"...","read_only":false,"capabilities":["report_manifest"]}
+curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof","version":"...","read_only":false,"capabilities":["report_manifest","run_reattach","score"],"api_token_required":false}
 ```
 
 **Writes need a token off loopback.** Every route whose method isn't `GET`, `HEAD` or `OPTIONS` (`/run/stream`,
@@ -115,6 +115,7 @@ GET  /exports                           curator export dirs available to evaluat
 GET  /models                            checkpoints + LoRAs under $PROOF_MODELS_DIR
 GET  /scorers                           scorers a run applies + whether each is installed
 POST /run/stream                        generate + score + store one run (NDJSON RunStreamFrame lines); modality: speech generates a speech grid
+GET  /run/{run_id}/stream               re-attach to a run: its frames so far, then live ones until it ends (NDJSON)
 POST /score                             score uploaded images vs an export's references (ScoreResult; stores nothing)
 GET  /reports                           stored report digests (run browser)
 GET  /report/{run_id}                   full EvalReport            PUT to store one
@@ -137,6 +138,22 @@ POST /purge                             devmode only: delete every report + run 
 run), and `training_run_id` (argus-forge's `RunEvent.run_id`, recorded in the run's
 `RunManifest`). An unknown or repeated scorer, an unknown category or an unknown
 gate metric is a `422`.
+
+A run outlives the request that started it. A client that disconnects from `POST /run/stream` stops watching; the
+run goes on, scores and stores its report (there is no cancel). A shutdown waits up to 5 minutes for runs still
+going before it stops. The response's `X-Run-Id` header names the run, and
+every frame carries `run_id`. `GET /run/{run_id}/stream` re-attaches:
+
+- it replays the frames the run has sent so far, from `start`, then follows live ones until the run's last frame
+  (`complete`, `generated` for speech, or `error`), and closes. The frames and their framing are the ones
+  `POST /run/stream` sends, so a client reads both the same way.
+- a run that already ended is replayed whole and the stream closes, ending on the same last frame.
+- any number of watchers may follow one run; one disconnecting affects neither the run nor the others.
+- a run's log keeps its first frame and its last 1000. A finished run's log is dropped 15 minutes after it ends
+  (and at most 64 finished ones are kept), on a restart, or by a purge. After that the route is `404`, naming
+  `GET /report/{run_id}`, which holds the result. The logs are per process: run one server process.
+- it is a read, so read-only mode and the write guards leave it open (a read-only host runs nothing, so it is
+  always `404` there). `/health` lists `run_reattach` in `capabilities`.
 
 `/report/{run_id}/manifest` serves the SHA256-pinned setup (checkpoint, VAE,
 LoRAs, sampling, prompt, seeds) so a client can carry a passed run forward, e.g.

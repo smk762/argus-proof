@@ -44,6 +44,8 @@ argus-curator (ADR 0014) and argus-forge (ADR-0011).
 - `cli.py` `serve` passes `open_without_token=is_loopback_host(--host)` and warns off loopback when the token is unset.
 - The read-only and cross-site `WriteGuard`s are middleware, so they answer (`403`) before the token is checked.
 - `GET /health` reports `api_token_required`.
+- Reads stay open, `GET /run/{run_id}/stream` (re-attach) included: a watcher needs no token, and the `X-Run-Id`
+  header a write answers with stays readable to CORS clients.
 
 Checked by `tests/test_api_token.py` (INVARIANTS.md row).
 

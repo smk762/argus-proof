@@ -44,9 +44,14 @@ export function denylistFromEnv(env = process.env) {
 /**
  * Every hit in `text`, as `{ kind, match, line }`. The denylist is matched
  * case-insensitively and its hits never echo the term, so a CI log cannot
- * leak what the secret holds.
+ * leak what the secret holds. It is required, never defaulted: a caller that
+ * forgot it would pass every private term. Pass `denylistFromEnv()`, which
+ * fails closed, or an explicit `[]` (audit pack-argus-proof-c0ae3932c8).
+ *
+ * @param {string} text @param {string[]} denylist
  */
-export function opsecHits(text, denylist = []) {
+export function opsecHits(text, denylist) {
+  if (!Array.isArray(denylist)) throw new TypeError("opsecHits needs the deny-list: pass denylistFromEnv(), or [] explicitly");
   const hits = [];
   const lineOf = (index) => text.slice(0, index).split("\n").length;
   for (const [kind, pattern] of PATTERNS) {
