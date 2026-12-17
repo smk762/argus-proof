@@ -51,7 +51,7 @@ def test_the_server_registers_with_iris_at_startup_and_signs_off_at_shutdown(
     monkeypatch.setenv(PLAIN_HTTP_KEY_HOSTS_VAR, "iris:8120")
     iris = FakeIris()
     monkeypatch.setattr(gpu, "default_coordinator", iris.coordinator)
-    with TestClient(create_app(reports_dir=str(tmp_path))) as client:
+    with TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path))) as client:
         assert iris.registered.wait(5), "no registration at startup"
         assert client.get("/health").status_code == 200
     method, path, body = iris.seen[0]
@@ -75,5 +75,5 @@ def test_an_unreachable_broker_does_not_stop_the_server_starting(
 ) -> None:
     monkeypatch.chdir(MANIFEST.parent)
     monkeypatch.setenv("ARGUS_GPU_BROKER_URL", "http://127.0.0.1:1")
-    with TestClient(create_app(reports_dir=str(tmp_path))) as client:
+    with TestClient(create_app(open_without_token=True, reports_dir=str(tmp_path))) as client:
         assert client.get("/health").status_code == 200
