@@ -75,3 +75,20 @@ def test_the_digest_check_opens_only_https(check_pypi_digests: ModuleType) -> No
         {check_pypi_digests.urllib.request.FileHandler, check_pypi_digests.urllib.request.FTPHandler}
     )
     assert any(isinstance(h, check_pypi_digests.urllib.request.HTTPSHandler) for h in opener.handlers)
+
+
+def test_the_digest_check_quotes_name_and_version_into_the_url(
+    monkeypatch: pytest.MonkeyPatch, check_pypi_digests: ModuleType
+) -> None:
+    asked: list[str] = []
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        asked.append(url)
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+
+    class Opener:
+        open = staticmethod(urlopen)
+
+    monkeypatch.setattr(check_pypi_digests, "_opener", Opener)
+    assert check_pypi_digests.release_files("argus_proof/../other", "1.2.3?x#y") == {}
+    assert asked == ["https://pypi.org/pypi/argus_proof%2F..%2Fother/1.2.3%3Fx%23y/json"]

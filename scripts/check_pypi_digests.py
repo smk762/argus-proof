@@ -37,7 +37,7 @@ def _opener() -> urllib.request.OpenerDirector:
 
 def release_files(name: str, version: str, index: str = INDEX) -> dict[str, str]:
     """``{filename: sha256}`` of what the index holds for this release; empty when it has none yet."""
-    url = f"{index}/{name}/{version}/json"
+    url = f"{index}/{urllib.parse.quote(name, safe='')}/{urllib.parse.quote(version, safe='')}/json"
     if urllib.parse.urlsplit(url).scheme != "https":
         raise ValueError(f"refusing a non-https index URL: {url}")
     try:
