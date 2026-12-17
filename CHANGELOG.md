@@ -38,7 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A `/run/stream` run no longer depends on its client: it starts as soon as the request is accepted and runs to the
   end in its own thread, and a client that disconnects only stops watching. A client that left before the first
-  frame used to keep the run from starting.
+  frame used to keep the run from starting. A shutdown waits up to 300 s for runs still going, so they store their
+  reports and give back their GPU leases before proof signs off the GPU broker; a run past that is cut off. A run
+  whose client had disconnected was not waited for before.
 - **Python 3.12 is the floor; 3.11 is dropped** (`requires-python = ">=3.12"`, was `>=3.11`; #238). The image builds
   `FROM python:3.13-slim` in both stages (was 3.11), CI tests 3.12 and 3.13 (was 3.11, 3.12 and 3.13), the release's
   install check runs on 3.12 and 3.13, the `score-imports` job resolves and imports the `[score]` extra on 3.13, and
@@ -49,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A stop (`SIGTERM`) no longer waits without limit while a `/run/stream` (or `GET /run/{run_id}/stream`) response
+  is open, which let Docker's 10 s stop grace kill the server mid-run, before the shutdown's run drain (see Changed)
+  could start. `argus-proof serve` now closes open responses after `--graceful-timeout` seconds (default 5,
+  `ARGUS_PROOF_GRACEFUL_TIMEOUT`); the run goes on and the drain waits for it. Give the container a stop grace above
+  both (`docker stop -t 330`, compose `stop_grace_period: 330s`; README "Stopping").
 - `/run/stream` refuses (`409`) a client-supplied `run_id` that already has a stored report or a finished run dir,
   image and speech runs alike, instead of overwriting the report (and its HITL review and refinement) and mixing a new
   grid into the old run dir, or a run `GET /run/{run_id}/stream` can still re-attach to (unless it ended in
