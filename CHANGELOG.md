@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Safety: a detector reading that is not a number is a broken reading (the image fails loud) instead of aborting
+  the run; a NudeNet re-check that fails no longer hands over the earlier check's content rating; and a
+  `PROOF_NUDENET_TIMEOUT` of `inf` or `1e400` falls back to the default instead of waiting forever.
+- `score_files` (`POST /score`): filenames and crops of the wrong length are refused before the scoring pass, and each
+  score is paired with its image by id, not by position.
 - Release images: only the newest final `vX.Y.Z` moves `latest` and `latest-score`. A hotfix tag of an older line
   (v0.4.2 after v0.5.0) no longer repoints them backwards, through either the explicit `latest` tag or
   metadata-action's default `latest=auto`.
