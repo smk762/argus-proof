@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Training-face leak check** (#122): does an output reproduce one real person from the training set? The new
+  run-level `LeakScorer` embeds the training export's faces with InsightFace ArcFace (the identity stack, inside the
+  scoring pass's GPU lease), groups them into identities, and matches each output face to its nearest training face.
+  `EvalReport.leak` reports the worst output (`max_similarity`), the median, every output's match with its training
+  image, identity and that identity's image count, and the training set's identity balance. It runs for any target
+  category and by default wherever InsightFace is installed (`--scorers leak`, `"leak"` in `/run/stream`'s
+  `scorers`). `argus-proof gate --max-leak` (`AcceptanceThresholds.max_leak`, off by default, not calibrated yet)
+  fails a run whose worst output face is at or over the ceiling with the run-level code `face_leak`, and fails a run
+  whose leak wasn't measured. `recommend --max-leak` routes a leak to curator (an over-represented person) or forge
+  (overfit). Wire 1.21 (additive): `LeakReport`, `LeakMatch`, `LeakCluster`, `EvalReport.leak`,
+  `AcceptanceThresholds.max_leak`, and `leak` in `RunScorerName`.
 - `GET /run/{run_id}/stream` re-attaches to a `/run/stream` run: it replays the run's NDJSON frames from `start`,
   then follows live ones until the run ends, for any number of watchers at once. A finished run is replayed and the
   stream closes; a run this process isn't running and didn't end in the last 15 minutes is `404`, naming

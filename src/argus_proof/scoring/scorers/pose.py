@@ -48,6 +48,8 @@ from argus_proof.models import (
     PoseReport,
     ScorerProvenance,
 )
+from argus_proof.scoring.scorers._util import evenly as _evenly
+from argus_proof.scoring.scorers._util import export_label as _frame_label
 
 if TYPE_CHECKING:
     from argus_proof.models import GeneratedImage
@@ -356,26 +358,9 @@ class PuppetClient:
 # ---------------------------------------------------------------------------
 
 
-def _evenly(items: Sequence, limit: int) -> list:
-    """At most *limit* of *items*, evenly spaced (deterministic)."""
-    if len(items) <= limit:
-        return list(items)
-    return [items[(i * len(items)) // limit] for i in range(limit)]
-
-
 def _wire_name(prefix: str, index: int, path: Path) -> str:
     suffix = path.suffix.lower() if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
     return f"{prefix}-{index:05d}{suffix}"
-
-
-def _frame_label(path: Path, export_dir: Path | None) -> str:
-    """A training frame as the report names it: relative to the export, else its file name (never a host path)."""
-    if export_dir is not None:
-        try:
-            return path.resolve().relative_to(export_dir.resolve()).as_posix()
-        except ValueError:
-            pass
-    return path.name
 
 
 class PoseScorer:

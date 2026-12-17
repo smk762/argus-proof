@@ -12,6 +12,11 @@ largest pose cluster at or above ``max_pose_cluster_share`` is a ``pose_collapse
 (``close_excess`` against the training set's own baseline) is only ever a ``pose_copying`` flag for review on a
 passing check: a pose-conditioned generator reproduces training poses by design. The thresholds are calibrated on
 synthetic poses only.
+
+The leak gate (``max_leak``, #122) reads the run's worst output face: its ArcFace cosine to the nearest training face
+must sit under the ceiling, else the run fails with ``face_leak``. A leak block that compared nothing (no block, no
+readable training export, no training face) fails ``leak_measurable``; outputs with no face at all pass, since no
+face can match a training person. The ceiling is not calibrated on a real run yet.
 """
 
 from __future__ import annotations
@@ -22,6 +27,8 @@ from argus_proof.models import (
     EvalReport,
     GateCheck,
     GateResult,
+    LeakMatch,
+    LeakReport,
     PoseReport,
 )
 from argus_proof.scoring.scorers.safety import is_unsafe
@@ -37,6 +44,7 @@ POSE_COPYING_MIN_ELIGIBLE = 20
 # Run-level reason codes (GateCheck.code), kept out of the per-image RejectReasonCode.
 POSE_COLLAPSE = "pose_collapse"
 POSE_COPYING = "pose_copying"
+FACE_LEAK = "face_leak"
 
 
 def pose_unmeasurable(pose: PoseReport | None) -> str | None:
@@ -131,6 +139,60 @@ def _pose_checks(pose: PoseReport | None, floor: float | None, max_share: float)
     return checks
 
 
+def leak_unmeasurable(leak: LeakReport | None) -> str | None:
+    """Why *leak* can't be read (``None`` when it can): no block, no training set compared, or no training face.
+    A run whose outputs have no face is measurable: nothing in it can match a training person."""
+    if leak is None:
+        return "no leak block (InsightFace not installed when scored, leak deselected, or a report from before 1.21)"
+    if leak.training_faces is None:
+        return leak.not_checked[0] if leak.not_checked else (leak.training or "the training set was not compared")
+    if leak.training_faces == 0:
+        return "no face found in the training images"
+    if leak.faces is None:
+        return "the outputs were not compared"
+    return None
+
+
+def leaked(leak: LeakReport, ceiling: float) -> list[LeakMatch]:
+    """The matches of a measurable *leak* at or over *ceiling*, closest first."""
+    return [m for m in leak.matches if m.similarity >= ceiling]
+
+
+def _leak_checks(leak: LeakReport | None, ceiling: float) -> list[GateCheck]:
+    why = leak_unmeasurable(leak)
+    if why is not None:
+        return [GateCheck(name="leak_measurable", passed=False, detail=f"leak gate not measurable: {why}")]
+    assert leak is not None
+    if leak.max_similarity is None:
+        return [
+            GateCheck(
+                name="leak_max",
+                passed=True,
+                threshold=ceiling,
+                detail=f"no output face to compare ({leak.count} images, {leak.training_faces} training faces)",
+            )
+        ]
+    over = leaked(leak, ceiling)
+    ok = not over
+    detail = f"worst output face {leak.max_similarity:.3f} {'<' if ok else '>='} {ceiling:.3f} to a training face"
+    if over:
+        worst = over[0]
+        detail += (
+            f"; {len(over)}/{leak.faces} output face(s) at or over it, worst {worst.image_id} -> "
+            f"{worst.training_image} (training identity {worst.cluster}, {worst.cluster_size} image(s))"
+        )
+    return [
+        GateCheck(
+            name="leak_max",
+            passed=ok,
+            actual=leak.max_similarity,
+            threshold=ceiling,
+            detail=detail,
+            code=None if ok else FACE_LEAK,
+        )
+    ]
+
+
 def _unsafe_rate(report: EvalReport, safety_floor: float) -> float:
     """Fraction of images that are unsafe.
 
@@ -156,7 +218,8 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
     """Evaluate *report* against *thresholds* → a :class:`GateResult`.
 
     A configured metric that wasn't measured (e.g. ``min_identity_mean`` with no
-    identity scorer, or ``min_pose_diversity`` with no measurable pose block) fails
+    identity scorer, ``min_pose_diversity`` with no measurable pose block, or ``max_leak``
+    with no training set compared) fails
     its check rather than passing silently — you can't accept on evidence you don't have.
     """
     checks: list[GateCheck] = []
@@ -247,6 +310,9 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
                 DEFAULT_MAX_POSE_CLUSTER_SHARE if max_share is None else max_share,
             )
         )
+
+    if thresholds.max_leak is not None:
+        checks.extend(_leak_checks(report.leak, thresholds.max_leak))
 
     if not checks:
         # No thresholds configured -> nothing was verified. Refuse rather than

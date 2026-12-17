@@ -394,15 +394,21 @@ def _stub_default_scorers(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, _M
     pose = _PoseStub()
     monkeypatch.setattr(evaluate, "default_scorers", lambda: list(scorers.values()))
     monkeypatch.setattr(evaluate, "default_pose_scorer", lambda: pose)
+    monkeypatch.setattr(evaluate, "default_leak_scorer", lambda: _Unavailable())
     return scorers, pose
 
 
-def test_run_scorer_names_are_the_default_scorers_plus_pose() -> None:
+class _Unavailable:
+    def is_available(self) -> bool:
+        return False
+
+
+def test_run_scorer_names_are_the_default_scorers_plus_pose_and_leak() -> None:
     from typing import get_args
 
     from argus_proof.models import RunScorerName
 
-    assert list(get_args(RunScorerName)) == [s.metric for s in evaluate.default_scorers()] + ["pose"]
+    assert list(get_args(RunScorerName)) == [s.metric for s in evaluate.default_scorers()] + ["pose", "leak"]
 
 
 def test_score_images_runs_only_the_picked_scorers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

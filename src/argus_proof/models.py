@@ -105,11 +105,14 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 #      (max(0, close_share - baseline)) and argus-cortex's pose_wire, the contract, makes it a Unit, so a negative
 #      value never arrived; proof now validates puppet's /compare reply with that model (#217). Every value proof
 #      has written fits, so no stored report changes.
+# 1.21: additive — EvalReport.leak (LeakReport, with LeakMatch and LeakCluster): the training-face leak check, each
+#      output face's nearest training identity by ArcFace cosine (#122). AcceptanceThresholds.max_leak gates its
+#      worst output (off by default; run-level code face_leak), and RunScorerName gains "leak".
 # Since 1.7, GateConfig rejects ``weights`` / ``hard_gates`` keys that aren't a
 # MetricScores field. Such a key never matched a score, so its weight or gate
 # silently never applied; a payload that used one now fails validation instead.
 # Treated as a bug fix, not a wire break, so no major bump.
-PROOF_VERSION = "1.20"
+PROOF_VERSION = "1.21"
 
 # Majors of the proof contract this build understands. Refuse anything else up
 # front rather than deserialize it into the wrong shape.
@@ -792,6 +795,72 @@ class PoseReport(BaseModel):
     provenance: PoseProvenance = Field(default_factory=PoseProvenance)
 
 
+# ---------------------------------------------------------------------------
+# Leak — does an output reproduce one real person from the training set? (#122)
+# ---------------------------------------------------------------------------
+
+
+class LeakMatch(BaseModel):
+    """One output face and the training face closest to it (ArcFace cosine, higher = more alike).
+
+    ``training_image`` is that face's image relative to the curator export (its file name when it lives outside
+    it), and ``training_sha256`` names it exactly. ``cluster`` is the training identity the face belongs to, and
+    ``cluster_size`` how many training images that identity has: a leak traced to an over-represented person.
+    """
+
+    model_config = RESPONSE_ONLY
+
+    image_id: str
+    similarity: float = Field(ge=-1.0, le=1.0)
+    training_image: str
+    training_sha256: Sha256
+    cluster: int = Field(ge=0)
+    cluster_size: int = Field(ge=1)
+
+
+class LeakCluster(BaseModel):
+    """A training identity (faces grouped by ArcFace cosine) that at least one output face came closest to."""
+
+    model_config = RESPONSE_ONLY
+
+    cluster: int = Field(ge=0)
+    size: int = Field(ge=1)
+    # The cluster's first training image, relative to the export: the person to look at.
+    example: str
+    n_matched: int = Field(ge=1)
+    max_similarity: float = Field(ge=-1.0, le=1.0)
+
+
+class LeakReport(BaseModel):
+    """The training-face leak check: how close each output face comes to a real person in the training set.
+
+    Every face in the training export (sampled to at most ``training_images``) is embedded with ArcFace and grouped
+    into identities at ``cluster_threshold``; each output's largest face is matched to its nearest training face.
+    ``max_similarity`` is the run's worst output, the number the ``max_leak`` gate reads: one output that is one
+    real person is the failure, however low the mean. ``matches`` has every output with a face, closest first.
+    ``largest_cluster_share`` is the share of training faces in the biggest identity, the imbalance that predicts a
+    leak. A number that wasn't measured is ``None``, never ``0.0``; ``training`` and ``not_checked`` say why.
+    """
+
+    model_config = RESPONSE_ONLY
+
+    count: int = Field(ge=0)
+    model: str | None = None
+    cluster_threshold: float = Field(ge=-1.0, le=1.0)
+    # "compared: N training images", or why the training set was not compared ("not checked: ...").
+    training: str | None = None
+    training_images: int | None = Field(default=None, ge=0)
+    training_faces: int | None = Field(default=None, ge=0)
+    training_clusters: int | None = Field(default=None, ge=0)
+    largest_cluster_share: float | None = Field(default=None, ge=0.0, le=1.0)
+    faces: int | None = Field(default=None, ge=0)
+    max_similarity: float | None = Field(default=None, ge=-1.0, le=1.0)
+    median_similarity: float | None = Field(default=None, ge=-1.0, le=1.0)
+    matches: list[LeakMatch] = Field(default_factory=list)
+    clusters: list[LeakCluster] = Field(default_factory=list)
+    not_checked: list[str] = Field(default_factory=list)
+
+
 class EvalReport(_Versioned):
     """Scored evaluation of a generation run: per-image + aggregate + verdict.
 
@@ -814,6 +883,9 @@ class EvalReport(_Versioned):
     # puppet is configured (PROOF_PUPPET_URL) or on a report from before 1.10. A
     # top-level field, so a HITL re-roll of the aggregate keeps it.
     pose: PoseReport | None = None
+    # The training-face leak check (#122); None when it didn't run (no InsightFace here, deselected, or a report
+    # from before 1.21).
+    leak: LeakReport | None = None
 
 
 class ReportSummary(BaseModel):
@@ -904,9 +976,9 @@ MAX_SCORE_IMAGES = 16
 
 ReferenceScorerName = Literal["identity", "likeness"]
 # The scorers a run can pick (score_images(scorers=...), /run/stream's RunRequest.scorers): the
-# default per-image set plus run-level pose. Phash dedup and diversity always run: the pass rate
+# default per-image set plus run-level pose and the training-face leak check. Phash dedup and diversity always run: the pass rate
 # counts their groups.
-RunScorerName = Literal["identity", "likeness", "clip_score", "aesthetic", "safety", "pose"]
+RunScorerName = Literal["identity", "likeness", "clip_score", "aesthetic", "safety", "pose", "leak"]
 
 
 class CropBox(BaseModel):
@@ -1015,6 +1087,9 @@ class AcceptanceThresholds(BaseModel):
     # A largest pose cluster at or above it is a collapse. Setting it turns the pose gate on too (with no diversity
     # floor); unset, the gate uses DEFAULT_MAX_POSE_CLUSTER_SHARE when min_pose_diversity turns it on.
     max_pose_cluster_share: float | None = Field(default=None, gt=0.0, le=1.0)
+    # The training-face leak gate (#122), off by default: not calibrated on a real run yet. The run's worst output
+    # face must sit under this ArcFace cosine to its nearest training face; an unmeasured leak block fails it.
+    max_leak: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class GateCheck(BaseModel):
@@ -1027,7 +1102,7 @@ class GateCheck(BaseModel):
     actual: float | None = None
     threshold: float | None = None
     detail: str = ""
-    # A run-level reason code (``pose_collapse``, ``pose_copying``), kept apart from
+    # A run-level reason code (``pose_collapse``, ``pose_copying``, ``face_leak``), kept apart from
     # the per-image RejectReasonCode so older readers still load the report.
     code: str | None = None
 
@@ -1285,6 +1360,9 @@ WIRE_MODELS: tuple[type[BaseModel], ...] = (
     PoseComparison,
     PoseProvenance,
     PoseReport,
+    LeakMatch,
+    LeakCluster,
+    LeakReport,
     EvalReport,
     ReportSummary,
     ScoringFrame,

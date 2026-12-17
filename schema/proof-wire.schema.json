@@ -10,6 +10,20 @@
           "title": "Confidence",
           "type": "number"
         },
+        "max_leak": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Leak"
+        },
         "max_pose_cluster_share": {
           "anyOf": [
             {
@@ -414,6 +428,17 @@
           "title": "Images",
           "type": "array"
         },
+        "leak": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeakReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "pose": {
           "anyOf": [
             {
@@ -426,7 +451,7 @@
           "default": null
         },
         "proof_version": {
-          "default": "1.20",
+          "default": "1.21",
           "title": "Proof Version",
           "type": "string"
         },
@@ -454,7 +479,8 @@
         "verdict",
         "created_at",
         "gate",
-        "pose"
+        "pose",
+        "leak"
       ],
       "title": "EvalReport",
       "type": "object"
@@ -1112,6 +1138,263 @@
         "refinement"
       ],
       "title": "ImageScores",
+      "type": "object"
+    },
+    "LeakCluster": {
+      "description": "A training identity (faces grouped by ArcFace cosine) that at least one output face came closest to.",
+      "properties": {
+        "cluster": {
+          "minimum": 0,
+          "title": "Cluster",
+          "type": "integer"
+        },
+        "example": {
+          "title": "Example",
+          "type": "string"
+        },
+        "max_similarity": {
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "title": "Max Similarity",
+          "type": "number"
+        },
+        "n_matched": {
+          "minimum": 1,
+          "title": "N Matched",
+          "type": "integer"
+        },
+        "size": {
+          "minimum": 1,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cluster",
+        "size",
+        "example",
+        "n_matched",
+        "max_similarity"
+      ],
+      "title": "LeakCluster",
+      "type": "object"
+    },
+    "LeakMatch": {
+      "description": "One output face and the training face closest to it (ArcFace cosine, higher = more alike).\n\n``training_image`` is that face's image relative to the curator export (its file name when it lives outside\nit), and ``training_sha256`` names it exactly. ``cluster`` is the training identity the face belongs to, and\n``cluster_size`` how many training images that identity has: a leak traced to an over-represented person.",
+      "properties": {
+        "cluster": {
+          "minimum": 0,
+          "title": "Cluster",
+          "type": "integer"
+        },
+        "cluster_size": {
+          "minimum": 1,
+          "title": "Cluster Size",
+          "type": "integer"
+        },
+        "image_id": {
+          "title": "Image Id",
+          "type": "string"
+        },
+        "similarity": {
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "title": "Similarity",
+          "type": "number"
+        },
+        "training_image": {
+          "title": "Training Image",
+          "type": "string"
+        },
+        "training_sha256": {
+          "description": "lowercase hex SHA256 digest",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Training Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image_id",
+        "similarity",
+        "training_image",
+        "training_sha256",
+        "cluster",
+        "cluster_size"
+      ],
+      "title": "LeakMatch",
+      "type": "object"
+    },
+    "LeakReport": {
+      "description": "The training-face leak check: how close each output face comes to a real person in the training set.\n\nEvery face in the training export (sampled to at most ``training_images``) is embedded with ArcFace and grouped\ninto identities at ``cluster_threshold``; each output's largest face is matched to its nearest training face.\n``max_similarity`` is the run's worst output, the number the ``max_leak`` gate reads: one output that is one\nreal person is the failure, however low the mean. ``matches`` has every output with a face, closest first.\n``largest_cluster_share`` is the share of training faces in the biggest identity, the imbalance that predicts a\nleak. A number that wasn't measured is ``None``, never ``0.0``; ``training`` and ``not_checked`` say why.",
+      "properties": {
+        "cluster_threshold": {
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "title": "Cluster Threshold",
+          "type": "number"
+        },
+        "clusters": {
+          "items": {
+            "$ref": "#/$defs/LeakCluster"
+          },
+          "title": "Clusters",
+          "type": "array"
+        },
+        "count": {
+          "minimum": 0,
+          "title": "Count",
+          "type": "integer"
+        },
+        "faces": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Faces"
+        },
+        "largest_cluster_share": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Largest Cluster Share"
+        },
+        "matches": {
+          "items": {
+            "$ref": "#/$defs/LeakMatch"
+          },
+          "title": "Matches",
+          "type": "array"
+        },
+        "max_similarity": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": -1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Similarity"
+        },
+        "median_similarity": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": -1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Median Similarity"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "not_checked": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Not Checked",
+          "type": "array"
+        },
+        "training": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Training"
+        },
+        "training_clusters": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Training Clusters"
+        },
+        "training_faces": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Training Faces"
+        },
+        "training_images": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Training Images"
+        }
+      },
+      "required": [
+        "count",
+        "model",
+        "cluster_threshold",
+        "training",
+        "training_images",
+        "training_faces",
+        "training_clusters",
+        "largest_cluster_share",
+        "faces",
+        "max_similarity",
+        "median_similarity",
+        "matches",
+        "clusters",
+        "not_checked"
+      ],
+      "title": "LeakReport",
       "type": "object"
     },
     "LoRARef": {
@@ -1947,7 +2230,7 @@
           "type": "object"
         },
         "proof_version": {
-          "default": "1.20",
+          "default": "1.21",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2202,7 +2485,7 @@
           "title": "Proof Release"
         },
         "proof_version": {
-          "default": "1.20",
+          "default": "1.21",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2574,7 +2857,7 @@
           "type": "integer"
         },
         "proof_version": {
-          "default": "1.20",
+          "default": "1.21",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2990,7 +3273,7 @@
           "title": "Proof Release"
         },
         "proof_version": {
-          "default": "1.20",
+          "default": "1.21",
           "title": "Proof Version",
           "type": "string"
         },

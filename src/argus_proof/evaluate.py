@@ -474,11 +474,18 @@ def default_pose_scorer():  # noqa: ANN201 - PoseScorer, imported lazily
     return PoseScorer()
 
 
+def default_leak_scorer():  # noqa: ANN201 - LeakScorer, imported lazily
+    """The run-level training-face leak scorer (InsightFace, like identity; #122)."""
+    from argus_proof.scoring.scorers import LeakScorer
+
+    return LeakScorer()
+
+
 def all_reporting_scorers() -> list:
     """Every scorer a default run applies (per-image set + phash dedup/diversity +
-    run-level pose), flat — so a capability probe like the server's ``/scorers``
+    run-level pose and leak), flat — so a capability probe like the server's ``/scorers``
     reports exactly what :func:`score_images` will run, with no separate list to drift."""
-    return [*default_scorers(), *default_phash_scorers(), default_pose_scorer()]
+    return [*default_scorers(), *default_phash_scorers(), default_pose_scorer(), default_leak_scorer()]
 
 
 def unavailable_metrics() -> list[str]:
@@ -505,7 +512,7 @@ def score_images(
     """Score *images* with the default scorers + phash dedup/diversity.
 
     *scorers* narrows the run to those metrics (:data:`~argus_proof.models.RunScorerName`:
-    the default per-image set plus ``pose``); ``None`` runs them all, and phash
+    the default per-image set plus ``pose`` and ``leak``); ``None`` runs them all, and phash
     dedup and diversity always run. An unknown name raises :class:`ValueError`.
     *target_category* is the run's target profile: ArcFace ``identity`` scores
     only an ``identity`` run, so a non-face subject (a scene, a helmeted or
@@ -524,6 +531,10 @@ def score_images(
     (:func:`check_held_out`). The report's ``scorers`` records which check ran, or
     that none could, as ``held-out-references``.
 
+    The training-face leak block (``report.leak``, :class:`~argus_proof.scoring.scorers.LeakScorer`)
+    is filled inside the same lease, against that export's training images under the
+    same readability rule; with no readable export it says so and measures nothing.
+
     With ``$PROOF_PUPPET_URL`` set, the run-level pose block (``report.pose``) is
     filled from argus-puppet afterwards, outside the lease (puppet takes its own),
     comparing against the training frames under the same readability rule; *priority*
@@ -541,21 +552,36 @@ def score_images(
         reference_images=list(references or []),
     )
     live = [s for s in default_scorers() if s.metric in picked]
+    leak = default_leak_scorer() if "leak" in picked else None
+    if leak is not None and not leak.is_available():
+        leak = None
+    pose = default_pose_scorer()
+    run_pose = "pose" in picked and pose.is_available()
+    # Listing the export walks it, so only when a scorer compares against it.
+    wants_training = export_dir is not None and (leak is not None or run_pose)
+    training = training_images(export_dir) if wants_training else None
+
+    def work() -> EvalReport:
+        report = score_run(manifest, images, scorers=live, deduper=deduper, diversity=diversity, context=ctx, gate=gate)
+        if leak is not None:
+            report.leak = leak.score(images, training=training, export_dir=export_dir, training_note=unreadable)
+            report.scorers.append(leak.provenance())  # while loaded: provenance pins the weights
+        return report
+
     report = _score_leased(
-        live,
-        lambda: score_run(manifest, images, scorers=live, deduper=deduper, diversity=diversity, context=ctx, gate=gate),
+        [*live, *([leak] if leak is not None else [])],
+        work,
         caller=manifest.run_id,
         coordinator=gpu_coordinator,
         priority=priority,
     )
     if held_out is not None:
         report.scorers.append(ScorerProvenance(name=HELD_OUT_CHECK, metric="identity", model=held_out))
-    pose = default_pose_scorer()
-    if "pose" in picked and pose.is_available():
+    if run_pose:
         # After the lease: puppet takes its own. Never raises for a puppet failure; the block says what happened.
         report.pose = pose.score(
             images,
-            training=training_images(export_dir) if export_dir is not None else None,
+            training=training,
             export_dir=export_dir,
             training_note=unreadable,
             priority=priority,
