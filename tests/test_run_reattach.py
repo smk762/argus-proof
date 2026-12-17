@@ -285,4 +285,5 @@ def test_a_new_run_replaces_a_finished_log_of_the_same_id() -> None:
     old = logs.open("r")
     old.publish({"n": 0})
     old.close()
-    assert logs.open("r") is not old and logs.get("r") is not old
+    new = logs.open("r")
+    assert new is not old and logs.get("r") is new
