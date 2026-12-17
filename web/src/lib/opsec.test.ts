@@ -26,6 +26,19 @@ describe("denylistFromEnv", () => {
   });
 });
 
+describe("opsecHits denylist argument", () => {
+  // audit pack-argus-proof-c0ae3932c8: a default [] let a caller that forgot the deny-list pass every private term.
+  it("refuses to run without a deny-list", () => {
+    const hits = opsecHits as unknown as (text: string, denylist?: unknown) => unknown;
+    expect(() => hits("has alpha in it")).toThrow(/deny-list/);
+    expect(() => hits("has alpha in it", "alpha")).toThrow(/deny-list/);
+  });
+
+  it("runs on an explicit empty deny-list", () => {
+    expect(opsecHits("nothing here", [])).toEqual([]);
+  });
+});
+
 describe("opsecHits denylist line numbers", () => {
   // Lowercasing "İ" (U+0130) yields two code units, so indexes into the lowercased whole text drift past the original.
   it("reports the line a hit is on when an earlier character changes length when lowercased", () => {
