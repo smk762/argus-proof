@@ -170,8 +170,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mount along with every other GPU service's.
 - **Puppet's `/compare` reply is validated with argus-cortex's `pose_wire.PoseSetComparison`**, the contract, not a
   local copy (#217). `PoseComparison.close_excess` is back in `[0, 1]` (wire 1.20), reverting 1.12's widening: puppet
-  clamps it at 0, so a negative value never arrived. A reply outside the contract leaves the comparison "not
-  checked", as any other refused puppet answer does, and a test now fails if proof's limits drift from cortex's.
+  clamps it at 0, so a negative value never arrived. **Breaking, for consumers that built against wire 1.12 (proof
+  0.6.0 to 0.9.0) and relied on a negative `close_excess`:** from wire 1.20 the field is never negative, and a reply
+  outside `[0, 1]` leaves the comparison "not checked". No released proof version received a negative value from
+  puppet, so the narrowing changes the contract, not any measured result. A reply outside the contract leaves the
+  comparison "not checked", as any other refused puppet answer does, and a test now fails if proof's limits drift
+  from cortex's.
 - **A service URL that is set but malformed is an error, not a skipped scorer.** `PROOF_NUDENET_URL=ftp://...` used to
   leave the safety scorer off without a word, and a bad `PROOF_PUPPET_URL` left pose off with a warning. A value that
   is not an absolute `http(s)` URL now raises `PeerRefused`, naming the variable and never the value:
