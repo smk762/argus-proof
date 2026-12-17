@@ -64,12 +64,12 @@ def test_health_is_the_suite_service_health(client: TestClient, read_only_client
     health = ServiceHealth.model_validate(resp.json())
     assert (health.service, health.version, health.status) == ("argus-proof", __version__, "ok")
     assert health.wire == {"proof_version": PROOF_VERSION}
-    assert health.capabilities == ("report_manifest", "score") and health.read_only is False
+    assert health.capabilities == ("report_manifest", "run_reattach", "score") and health.read_only is False
     assert health.checks == {} and health.started_at is not None
     # the shallow probe a sibling or a container healthcheck uses
     assert client.get("/health?checks=0").json()["status"] == "ok"
     replay = ServiceHealth.model_validate(read_only_client.get("/health").json())
-    assert replay.read_only is True and replay.capabilities == ("report_manifest",)
+    assert replay.read_only is True and replay.capabilities == ("report_manifest", "run_reattach")
 
 
 def test_health_names_the_peer_and_build_it_was_told(monkeypatch, tmp_path) -> None:  # noqa: ANN001
