@@ -98,7 +98,12 @@ def coordinator(monkeypatch: pytest.MonkeyPatch) -> Recording:
 @pytest.fixture
 def client(dirs: dict[str, Path]) -> TestClient:
     return TestClient(
-        create_app(reports_dir=str(dirs["reports"]), runs_dir=str(dirs["runs"]), exports_dir=str(dirs["exports"]))
+        create_app(
+            open_without_token=True,
+            reports_dir=str(dirs["reports"]),
+            runs_dir=str(dirs["runs"]),
+            exports_dir=str(dirs["exports"]),
+        )
     )
 
 

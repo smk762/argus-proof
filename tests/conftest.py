@@ -27,6 +27,8 @@ PEER_VARIABLES = (
     # Not a URL, but read the same way (#170): a developer's echo admin token never reaches a test's fake echo.
     "PROOF_ECHO_ADMIN_TOKEN",
     "ARGUS_ECHO_ADMIN_TOKEN",
+    # Proof's own service token (cortex ADR-0012) would close the write routes under test; tests set it explicitly.
+    "ARGUS_PROOF_API_TOKEN",
 )
 
 

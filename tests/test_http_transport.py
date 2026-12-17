@@ -142,3 +142,25 @@ def test_a_path_under_the_base_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     transport = UrllibTransport("https://api.example:8443/v1/")
     assert transport.get_json("/view?filename=a@b.png&x=//y") == {}
     assert opened == ["https://api.example:8443/v1/view?filename=a@b.png&x=//y"]
+
+
+def test_a_supplied_handler_replaces_the_default_of_its_class(monkeypatch: pytest.MonkeyPatch) -> None:
+    # audit pack-argus-proof-91a2a5f647: the defaults went in first, so a caller's handler of the same class never ran.
+    monkeypatch.setenv("http_proxy", "http://proxy.invalid:3128")
+    monkeypatch.setenv("https_proxy", "http://proxy.invalid:3128")
+    https = urllib.request.HTTPSHandler()
+    opener = http_mod._http_only_opener(urllib.request.ProxyHandler({}), https)
+    # ProxyHandler({}) has no *_open methods, so the opener keeps none; the environment's default would show here.
+    assert [h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)] == []
+    assert [h for h in opener.handle_open["https"] if isinstance(h, urllib.request.HTTPSHandler)] == [https]
+
+
+@pytest.mark.parametrize("body", [b"[]", b'"ok"', b"1", b"null"])
+def test_a_json_reply_that_is_not_an_object_is_a_backend_error(monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
+    # audit pack-argus-proof-d9a0de8129: returned as-is, a list or null failed later as a TypeError at a key lookup.
+    transport = UrllibTransport("http://svc", label="svc")
+    monkeypatch.setattr(transport, "_request", lambda *a, **k: body)
+    with pytest.raises(BackendError, match="svc returned JSON .* not an object"):
+        transport.get_json("/x")
+    with pytest.raises(BackendError, match="not an object"):
+        transport.post_json("/x", {})

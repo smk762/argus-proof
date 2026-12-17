@@ -53,7 +53,7 @@ def backend(monkeypatch) -> PausingBackend:  # noqa: ANN001
 @pytest.fixture
 def app(tmp_path: Path, monkeypatch):  # noqa: ANN001, ANN201
     monkeypatch.delenv("ARGUS_PROOF_READ_ONLY", raising=False)
-    return create_app(reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs"))
+    return create_app(open_without_token=True, reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs"))
 
 
 async def _request(app, method: str, path: str, body: dict | None = None, *, leave_after: int | None = None):  # noqa: ANN001, ANN202
@@ -185,9 +185,27 @@ def test_reattach_is_a_read_and_stays_open_in_read_only_mode(tmp_path: Path) -> 
     assert client.get("/run/r/stream").status_code == 404  # not refused: there is just no such run
 
 
+def test_reattach_needs_no_token_when_writes_do(tmp_path: Path, backend, monkeypatch) -> None:  # noqa: ANN001
+    """GET /run/{run_id}/stream is a read: a watcher without the service token re-attaches, and X-Run-Id still names
+    the run for the authorised client that started it (docs/adr/0019)."""
+    backend.resume.set()
+    monkeypatch.setenv("ARGUS_PROOF_API_TOKEN", "s3cret-token")
+    client = TestClient(create_app(reports_dir=str(tmp_path / "rep"), runs_dir=str(tmp_path / "runs")))
+    run = {**PAYLOAD, "run_id": "tok"}
+    assert client.post("/run/stream", json=run).status_code == 401
+    started = client.post("/run/stream", json=run, headers={"Authorization": "Bearer s3cret-token"})
+    assert started.status_code == 200 and started.headers["x-run-id"] == "tok"
+    watched = client.get("/run/tok/stream")
+    assert watched.status_code == 200 and watched.headers["x-run-id"] == "tok"
+
+
 def test_a_purge_forgets_the_run_log(tmp_path: Path, backend) -> None:  # noqa: ANN001
     backend.resume.set()
-    client = TestClient(create_app(reports_dir=str(tmp_path / "rep"), runs_dir=str(tmp_path / "runs"), devmode=True))
+    client = TestClient(
+        create_app(
+            open_without_token=True, reports_dir=str(tmp_path / "rep"), runs_dir=str(tmp_path / "runs"), devmode=True
+        )
+    )
     assert client.post("/run/stream", json={**PAYLOAD, "run_id": "gone"}).status_code == 200
     assert client.get("/run/gone/stream").status_code == 200
     assert client.post("/purge/gone", json={"confirm": "purge"}).status_code == 200

@@ -743,7 +743,10 @@ def serve(
     host: str = Option(
         "127.0.0.1",
         "--host",
-        help="Host to bind to. Loopback by default, so the studio frontend reaches it locally; pass an address to listen wider.",
+        help=(
+            "Host to bind to. Loopback by default, so the studio frontend reaches it locally; pass an address to "
+            "listen wider. Off loopback every write route needs $ARGUS_PROOF_API_TOKEN (503 until it is set)."
+        ),
     ),
     cors: bool = Option(False, "--cors", help="Enable CORS for the localhost studio frontend (:3000)"),
     cors_origin: list[str] = Option(
@@ -778,11 +781,28 @@ def serve(
         typer.echo("Server requires: pip install argus-proof[server]", err=True)
         raise typer.Exit(1) from _exc
 
+    from argus_cortex.server import api_token_required, is_loopback_host
+
     from argus_proof.server import create_app
+    from argus_proof.server.app import API_TOKEN_ENV
 
     structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.INFO))
+    # Without the token, the write routes stay open only on a server nothing off this machine can reach by its bind
+    # address (cortex ADR-0012, docs/adr/0019).
+    loopback = is_loopback_host(host)
+    if not loopback and not api_token_required(API_TOKEN_ENV, open_without_token=True):
+        typer.echo(
+            f"Warning: binding {host} with {API_TOKEN_ENV} unset: every write route (run, score, report writes, "
+            "review, purge) answers 503 until it is set. Callers send it as Authorization: Bearer.",
+            err=True,
+        )
     application = create_app(
-        cors=cors, cors_origins=cors_origin or None, cors_allow_any=cors_any, read_only=read_only, devmode=devmode
+        cors=cors,
+        cors_origins=cors_origin or None,
+        cors_allow_any=cors_any,
+        read_only=read_only,
+        devmode=devmode,
+        open_without_token=loopback,
     )
     # Bounded: uvicorn otherwise waits without limit for open responses before the lifespan shutdown, and a
     # /run/stream response stays open for its whole run, so an orchestrator's stop grace kills the process first.

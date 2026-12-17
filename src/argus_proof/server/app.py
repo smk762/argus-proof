@@ -27,6 +27,11 @@ Reports are served from a directory of ``<run_id>.json`` files
 ``(run_id, image_id)`` — both validated against a strict charset — so no
 client-supplied filesystem path is ever resolved (no traversal surface).
 
+Every route that isn't a read (``GET``/``HEAD``/``OPTIONS``) needs ``$ARGUS_PROOF_API_TOKEN`` as a bearer token
+(argus-cortex ``server.api_token``, cortex ADR-0012, docs/adr/0019): a missing or wrong one is ``401``. With it unset
+those routes answer ``503`` unless ``create_app(open_without_token=True)``, which ``serve`` passes only for a loopback
+bind; once set it is required on loopback too.
+
 A run started by ``POST /run/stream`` runs in its own thread and outlives the request: a client that disconnects
 stops watching, not the run. ``GET /run/{run_id}/stream`` re-attaches, replaying the run's frames from the first
 (see :mod:`argus_proof.server.runlog`), and works for any number of watchers at once.
@@ -62,7 +67,7 @@ from typing import Annotated, Any, Literal
 import structlog
 
 try:
-    from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+    from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import FileResponse, StreamingResponse
 except ImportError as exc:  # pragma: no cover
@@ -70,7 +75,8 @@ except ImportError as exc:  # pragma: no cover
 
 from argus_cortex.fs import PathRefused, safe_name
 from argus_cortex.gpu import aregistered
-from argus_cortex.server import WriteGuard, constant_refuse, cross_site_refuse, env_flag
+from argus_cortex.peers import peer_token_env
+from argus_cortex.server import WriteGuard, api_token, api_token_required, constant_refuse, cross_site_refuse, env_flag
 from argus_cortex.service import install_health
 from argus_cortex.taxonomy import TargetCategory
 from pydantic import BaseModel, Discriminator, Field, Tag, field_validator, model_validator
@@ -123,6 +129,10 @@ ENV_READ_ONLY = "ARGUS_PROOF_READ_ONLY"
 # Dev mode (issue #59): registers the /purge routes that delete runs. Off by
 # default — reports are the evaluation record. Compose sets it from DEVMODE.
 ENV_DEVMODE = "ARGUS_PROOF_DEVMODE"
+
+# The service token every route that isn't a read needs (cortex ADR-0012, docs/adr/0019): ARGUS_PROOF_API_TOKEN, so
+# one suite-file line can reach proof and its callers. argus-studio and argus-mint don't send it yet.
+API_TOKEN_ENV = peer_token_env("proof")
 
 # CORS origins to allow besides the localhost studio frontend, comma-separated (lens, curator and forge spell theirs
 # <PEER>_CORS_ORIGINS too).
@@ -307,6 +317,7 @@ def create_app(
     devmode: bool | None = None,
     cors_allow_any: bool = False,
     trusted_hosts: list[str] | None = None,
+    open_without_token: bool = False,
 ) -> FastAPI:
     """Create the proof FastAPI application.
 
@@ -334,6 +345,11 @@ def create_app(
     back to ``$ARGUS_PROOF_DEVMODE``. ``GET /health`` reports it, and lists
     ``purge`` in ``capabilities`` when the routes will actually work (devmode
     on and not read-only).
+
+    Every route that isn't a read needs ``$ARGUS_PROOF_API_TOKEN`` as a bearer token. With it unset they answer
+    ``503`` unless *open_without_token*, which ``serve`` passes only for a loopback bind; an embedder is closed by
+    default. ``GET /health`` reports ``api_token_required``. The write guards above answer first, so read-only and
+    cross-site refusals stay ``403``.
     """
     from argus_proof.backends.base import MANIFEST_NAME, BackendError, clear_failed, mark_failed
     from argus_proof.evaluate import EvaluateError, check_peer_urls, load_manifest, runs_root
@@ -377,6 +393,9 @@ def create_app(
         description="Post-training LoRA evaluation: generated samples in, scored verdicts out.",
         version=__version__,
         lifespan=lifespan,
+        # One app-wide dependency, so a route added later is covered without being named. No route is exempt: proof
+        # has no /admin route with a token of its own.
+        dependencies=[Depends(api_token(API_TOKEN_ENV, open_without_token=open_without_token))],
     )
 
     if read_only:
@@ -509,7 +528,10 @@ def create_app(
             *(DEVMODE_CAPABILITIES if devmode and not read_only else []),
         ],
         read_only=read_only,
-        extra=lambda: {"devmode": devmode},
+        extra=lambda: {
+            "devmode": devmode,
+            "api_token_required": api_token_required(API_TOKEN_ENV, open_without_token),
+        },
     )
 
     @app.get("/exports")

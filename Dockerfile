@@ -95,7 +95,9 @@ ENV HOME=/home/proof
 USER proof
 
 EXPOSE 8104
-# serve binds loopback unless told otherwise; the published port needs every interface.
+# serve binds loopback unless told otherwise; the published port needs every interface. Off loopback every write
+# route needs ARGUS_PROOF_API_TOKEN as a bearer token and answers 503 until it is set (docs/adr/0019); --cors allows
+# only the localhost studio origin.
 # On SIGTERM it closes open responses after --graceful-timeout (5 s), then waits up to 300 s for runs in progress
 # to store their reports: stop the container with a grace above that (docker stop -t 330, compose
 # stop_grace_period: 330s), not Docker's default 10 s, or runs in progress are killed. README "Stopping".

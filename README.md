@@ -90,8 +90,22 @@ argus-proof serve --port 8104 --cors   # peer to lens :8100, curator :8101, quar
 argus-proof serve --cors-origin https://studio.example   # + a named origin (or PROOF_CORS_ORIGINS, comma-separated)
 PROOF_TRUSTED_HOSTS=proof.lan argus-proof serve   # a page served from http://proof.lan:8104 may write too
 argus-proof serve --read-only          # replay/demo mode: serve stored reports, 403 live eval + writes
-curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof","version":"...","read_only":false,"capabilities":["report_manifest","run_reattach","score"]}
+curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof","version":"...","read_only":false,"capabilities":["report_manifest","run_reattach","score"],"api_token_required":false}
 ```
+
+**Writes need a token off loopback.** Every route whose method isn't `GET`, `HEAD` or `OPTIONS` (`/run/stream`,
+`/score`, `PUT /report/{run_id}`, HITL, refine, the devmode `/purge` routes) takes `Authorization: Bearer
+$ARGUS_PROOF_API_TOKEN` (argus-cortex ADR-0012, [ADR 0019](docs/adr/0019-require-a-service-token-for-write-routes-off-loopback.md)):
+a missing or wrong token is a `401`. With the variable unset those routes answer `503`, unless `serve` binds loopback
+(its default), where they stay open; once it is set it is required there too. **The Docker image binds `0.0.0.0`
+inside the container, so a Docker deployment that takes writes must set it.** `serve --host <non-loopback>` warns
+when it is unset. Read-only mode and the cross-site guard answer first, with a `403`. `/health` reports
+`api_token_required`, so a client can ask for the token before a refused write. Callers must send it as the
+suite-wide `ARGUS_PROOF_API_TOKEN`; argus-studio and argus-mint don't yet (argus-mint sends proof no token), so their
+writes to a proof that requires one get a `401` or `503` until they do. A caller on plain `http://` to a host that
+isn't loopback (a compose service name such as `proof`) sends the token only when that host is in
+`ARGUS_PLAIN_HTTP_KEY_HOSTS` (argus-cortex `peers.peer_auth_headers`). CORS and `PROOF_TRUSTED_HOSTS` only decide which browser pages may call
+proof: a bare `--cors` allows the localhost studio origin, never every origin, and `--cors-any` opens reads only.
 
 Routes (the backend of the argus-studio `/proof` view):
 
@@ -366,7 +380,7 @@ start, and a CLI run stops. A typo no longer reads as "safety scorer not configu
 
 **Health.** `GET /health` answers argus-cortex's `ServiceHealth`: `service`, `version`, `status`, `started_at`,
 `wire` (`{"proof_version": ...}`), `capabilities`, `checks`, `read_only`, `build` and `peer`, with proof's `devmode`
-beside them. The fields it had before are unchanged. Proof has no loading phase and probes no dependency there, so
+and `api_token_required` beside them. The fields it had before are unchanged. Proof has no loading phase and probes no dependency there, so
 `status` is `ok` and `checks` is empty; `GET /health?checks=0` is the same body.
 
 **Stopping.** On `SIGTERM` (`docker stop`, a compose `down`) the server stops taking requests, waits up to
