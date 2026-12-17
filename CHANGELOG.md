@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HTTP backends: a JSON reply that is not an object (a list, string, number or null) is now a `BackendError` naming
+  the backend, not a `TypeError` later. `RemoteBackend` refuses `api_key` together with an injected `transport`
+  (`ValueError`), where the key was silently dropped.
 - Safety: a detector reading that is not a number is a broken reading (the image fails loud) instead of aborting
   the run; a NudeNet re-check that fails no longer hands over the earlier check's content rating; and a
   `PROOF_NUDENET_TIMEOUT` of `inf` or `1e400` falls back to the default instead of waiting forever.
