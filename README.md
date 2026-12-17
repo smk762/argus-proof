@@ -131,7 +131,7 @@ POST /purge                             devmode only: delete every report + run 
 
 `/run/stream` takes the generation settings plus four optional scoring fields:
 `scorers` (a subset of `identity`, `likeness`, `clip_score`, `aesthetic`, `safety`,
-`pose`; all of them when left out, and phash dedup/diversity always run), `gate`
+`pose`, `leak`; all of them when left out, and phash dedup/diversity always run), `gate`
 (a full `GateConfig` the run is judged under and stored with, e.g.
 `{"hard_gates": {"likeness": 0.6}}` since `likeness` has weight 0 by default),
 `target_category` (default `identity`; ArcFace `identity` scores only an identity
@@ -516,9 +516,10 @@ skips it when the extra is absent). Shipped:
 - **quality / adherence** — `clip_score_scorer()` (CLIPScore), `pyiqa_scorer()` (CLIP-IQA), `image_reward_scorer()` (ImageReward), each normalising its raw score to `[0,1]`. Once loaded, CLIPScore pins its CLIP checkpoint's weights file (local dir or Hugging Face cache) and pyiqa pins every weights file it fetched or found cached (CLIP-IQA's RN50 backbone; CLIP-IQA+'s prompts in `extra_files`) by SHA256 in the scorer provenance. ImageReward pins nothing yet. A scorer that loaded but couldn't find its files logs a `*.weights_unpinned` warning
 - **safety** — `SafetyScorer` (NudeNet ensemble, `1 - unsafe`); set a `safety` hard gate to auto-fail unsafe images. `safety_tail_aggregate()` surfaces the any-hit/min/percentile tail. NudeNet runs as a **server over HTTP** (`PROOF_NUDENET_URL`, else the suite-wide `ARGUS_NUDENET_URL`, via argus-cortex's `NudeNetClient`), never in-process (it is AGPL-3.0); without a URL the scorer is skipped, and a malformed one is an error. Point it at the suite's shared **640m** server, argus-retina's `ghcr.io/smk762/argus-retina-nudenet` (`http://<GPU_HOST>:8130` on the LAN); the upstream `notai-tech/nudenet` image is **320n**. The two score the same image differently, so the report records which one ran (the safety scorer's `model`: `nudenet-640m`, `nudenet-320n`, or `nudenet` when the server doesn't say, as the upstream image doesn't), and the cross-run store keeps it as a sliceable `safety_detector` column. The cutoff is tuned for 640m: an exposed score of **at least 0.2** is unsafe, so `unsafe_safety_floor` defaults to 0.8 and an image at or below it counts (the acceptance gate's `max_unsafe_rate`, `recommend`, and `safety_tail_aggregate()`). That is NudeNet's reporting floor, so any exposed detection counts, as in curator and cull. It is deliberately conservative and may flag the odd false positive; raise the floor's exposed score if that becomes a problem. "Unsafe" is the suite's exposed-nudity set (exposed buttocks, breasts, genitalia, anus), the same as curator's
 - **pose (run-level)** — `PoseScorer` (#122): pose diversity of the whole run, and pose-copying evidence against the training frames, from **argus-puppet over HTTP** (`PROOF_PUPPET_URL`, else the suite-wide `ARGUS_PUPPET_URL`, timeout `PROOF_PUPPET_TIMEOUT`). Phash diversity only catches near-identical images; this catches a concept LoRA that renders the same jump shot with a different person and background every time. Proof never imports argus-puppet: it posts each output to puppet's `POST /pose`, then `POST /stats` over the results (each image's primary person, the only one puppet's metrics read), and fills the top-level `EvalReport.pose`: `count`, `posed`, `usable`, `comparable_share`, `diversity`, `largest_cluster_share`, `cluster_count`, the largest cluster's medoid image(s), label coverage. When the run's training export is readable on this host (the same rule as the held-out check), it poses the training frames too (sampled evenly to at most 1000; not cached between runs) and calls `POST /compare`, which adds `pose.comparison`: `close_share` against the training set's own leave-one-out `baseline_close_share`, the excess `close_excess` (`max(0, close_share - baseline_close_share)`, checked against argus-cortex's `pose_wire` contract), nearest-neighbour distance quantiles on both sides, the coverage divergence, the training set's own diversity, and up to 50 close pairs (output `image_id` → training frame, relative to the export, with its SHA256 and the distance). Provenance records puppet's version and models, the metric parameters, and anything that was not checked and why. Puppet takes its own GPU lease (proof takes none for it) and gets proof's priority as `X-Argus-Priority`. **Degrading:** without `PROOF_PUPPET_URL` there is no pose block, and `score` warns (`--require-scorers pose` refuses). Puppet unreachable, erroring, still busy after a few `Retry-After`-honouring retries on 503, or answering an unknown wire major never fails the run: the pose block says what happened and every unmeasured number is `None`, never `0.0`. Images puppet couldn't pose make the block `partial`, which `usable / count` shows. A close pose match means "the same pose", not "a copied frame": the close pairs are pointers for an image-level check
+- **leak (run-level)** — `LeakScorer` (#122): does an output reproduce one real person from the **training set**? A `concept` LoRA trained on many people (athletes in action) can memorise one of them and render that person instead of the type; identity scoring can't see it, since it wants a *high* match to *held-out* references. This check embeds every training image's face with the same ArcFace stack as identity (InsightFace `buffalo_l`, inside the scoring pass's GPU lease, weights pinned in its provenance), groups the faces into identities (leader clustering at cosine 0.4, a placeholder), and matches each output's largest face to its nearest training face. It fills the top-level `EvalReport.leak`: `max_similarity` (the run's worst output, what the gate reads: one output that is one real person is the failure, however low the mean), `median_similarity`, every output's match closest first (`image_id`, cosine, the training image relative to the export with its SHA256, its identity and how many training images that identity has), the matched identities, and the training set's identity count and `largest_cluster_share` (the imbalance that predicts a leak). It runs for **any** target category and is the primary face check for `concept`. On an `identity` run every good output matches its own subject's training images by design, so there only a ceiling near 1 (an output that is one exact training frame) means anything. The training export is the one the held-out check and pose use (`manifest.source_manifest`'s directory, when readable here), minus `references/`, sampled evenly to at most 1000 images; embeddings are cached for the process. Only the largest face of each image is compared, so a background person in a training image is not. Nothing measured is `None`, never `0.0`: no readable export, no face in the training set, or no face in any output leave the numbers empty and `not_checked` says why. Without InsightFace (the `[score]` extra) there is no leak block and `score` warns.
 
 The default scorer set used by `argus-proof run` / `score` and the server
-(`evaluate.default_scorers()`, plus phash dedup/diversity and the run-level pose scorer) is identity, likeness, CLIPScore,
+(`evaluate.default_scorers()`, plus phash dedup/diversity and the run-level pose and leak scorers) is identity, likeness, CLIPScore,
 CLIP-IQA and safety — it does **not** include ImageReward, so the `preference`
 metric stays empty unless you pass `image_reward_scorer()` via the library API (in a `[preference]` environment).
 `GET /scorers` reports which of the default set this install can actually run.
@@ -670,6 +671,21 @@ argus-proof gate eval_report.json --min-pose-diversity 0.3 --max-pose-cluster-sh
 
 The view encodes composition, not only articulation: one stance shot frontal and in profile counts as two poses.
 
+**Training-face leak** (`--max-leak`, `AcceptanceThresholds.max_leak`, #122) is **off by default**: the ceiling is
+not calibrated on a real run yet. Score a known-good and a known-leaky run and set it between them, as
+`--min-likeness` was; `buffalo_l` starts reading two faces as one person around 0.4. When on, it reads the report's
+leak block (see Scoring):
+
+```bash
+argus-proof gate eval_report.json --min-pass-rate 0 --max-leak 0.4
+# [FAIL] leak_max (face_leak): worst output face 0.620 >= 0.400 to a training face; 2/38 output face(s) at or over
+#        it, worst run-1-17 -> train/athlete_07.jpg (training identity 4, 14 image(s))
+```
+
+The check is on the **worst** output, never the mean. No leak block, no training set compared, or no face in the
+training set fails `leak_measurable`; a run whose outputs show no face passes (nothing can match a person). A fail
+carries the run-level code `face_leak`.
+
 The pass-rate lower bound uses a Wilson score interval (`argus_proof.stats`, no
 scipy), so acceptance is statistically defensible at small N. A configured metric
 that wasn't measured fails its check rather than passing silently.
@@ -726,7 +742,9 @@ Safety first, then: low identity/likeness/aesthetic → **forge** (training), lo
 **lens** + **grid**, low diversity → **grid**, borderline → **refine** (HITL). A pose collapse
 (`--min-pose-diversity`, off by default like the gate's) goes to **curator** when the training poses are themselves
 narrow or the outputs match their mix (a low coverage divergence): rebalance the dataset's poses and retrain.
-Otherwise to the **grid**: generation narrowed it. With a
+Otherwise to the **grid**: generation narrowed it. A training-face leak (`--max-leak`, off by default) goes to
+**curator** when the matched person has at least 3 training images and twice the mean per identity (cap the images
+per person, re-export and retrain), else to **forge**: the LoRA memorised someone it rarely saw, so train less. With a
 cross-run store it also surfaces the best checkpoint / LoRA weight — but only when
 the evidence separates a clear winner (non-overlapping CIs), never on a tie.
 

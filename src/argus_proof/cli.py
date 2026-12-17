@@ -92,6 +92,8 @@ def _echo_report(rep) -> None:  # noqa: ANN001 - EvalReport, imported lazily by 
         typer.echo(f"  reason: {reason}")
     if rep.pose is not None:
         typer.echo(f"  pose: {_pose_line(rep.pose)}")
+    if rep.leak is not None:
+        typer.echo(f"  leak: {_leak_line(rep.leak)}")
     for img in rep.images:
         mark = "?" if img.passed is None else ("+" if img.passed else "-")
         rating = f" hitl={img.hitl_rating}" if img.hitl_rating is not None else ""
@@ -115,6 +117,20 @@ def _pose_line(pose) -> str:  # noqa: ANN001 - PoseReport, imported lazily by ca
     if pose.provenance.not_checked:
         line += f"; not checked: {pose.provenance.not_checked[0]}"
     return line
+
+
+def _leak_line(leak) -> str:  # noqa: ANN001 - LeakReport, imported lazily by callers
+    """One line for the run-level training-face leak block."""
+    if leak.max_similarity is None:
+        why = leak.not_checked[0] if leak.not_checked else (leak.training or "not measured")
+        return f"not measured ({why})"
+    worst = leak.matches[0]
+    return (
+        f"worst output face {leak.max_similarity:.2f} (median {leak.median_similarity:.2f}) to a training face: "
+        f"{worst.image_id} -> {worst.training_image} ({worst.cluster_size} image(s) of that person); "
+        f"{leak.faces}/{leak.count} output faces, {leak.training_faces} training faces in "
+        f"{leak.training_clusters} identities"
+    )
 
 
 @app.command()
@@ -312,7 +328,7 @@ def score(
         "--require-scorers",
         help="Metrics whose scorer must be available and have the inputs it needs (identity and likeness: "
         "--references), else exit 2 (repeatable or comma-separated, e.g. "
-        "identity,likeness,clip_score,aesthetic,safety,pose)",
+        "identity,likeness,clip_score,aesthetic,safety,pose,leak)",
     ),
     scorers: list[str] | None = Option(
         None,
@@ -327,7 +343,7 @@ def score(
         "(a scene, a helmeted or non-human character) leaves identity empty",
     ),
 ) -> None:
-    """Score a generated run into an EvalReport: identity, likeness, quality, diversity, safety, pose.
+    """Score a generated run into an EvalReport: identity, likeness, quality, diversity, safety, pose, leak.
 
     A default scorer that can't run here (its extra isn't installed, or its service
     isn't configured) leaves its metric empty; that is warned about on stderr, and
@@ -483,6 +499,12 @@ def gate(
         help="A largest pose cluster at or above this share is a collapse. Turns the pose gate on by itself too; "
         "with only --min-pose-diversity the ceiling is 0.75",
     ),
+    max_leak: float | None = Option(
+        None,
+        help="Turn on the training-face leak gate: the worst output face's ArcFace cosine to its nearest training "
+        "face must be under this (not calibrated yet; 0.4 is where buffalo_l starts reading one person). A run "
+        "whose training set wasn't compared fails it",
+    ),
 ) -> None:
     """Gate a scored EvalReport against acceptance thresholds; exit non-zero if rejected (for CI)."""
     from argus_proof.acceptance import evaluate_acceptance
@@ -500,6 +522,7 @@ def gate(
             confidence=confidence,
             min_pose_diversity=min_pose_diversity,
             max_pose_cluster_share=max_pose_cluster_share,
+            max_leak=max_leak,
         )
     except ValueError as exc:  # out-of-range option (e.g. --confidence 1.0)
         typer.echo(f"invalid threshold: {exc}", err=True)
@@ -525,13 +548,18 @@ def recommend(
         None, help="Route a pose collapse below this diversity (off by default, like the gate's)"
     ),
     max_pose_cluster_share: float = Option(0.75, help="With --min-pose-diversity: the largest pose cluster's ceiling"),
+    max_leak: float | None = Option(
+        None, help="Route outputs whose face is at or over this ArcFace cosine to a training face (off by default)"
+    ),
 ) -> None:
     """Suggest routed fixes (which suite stage to act on) from a scored EvalReport."""
     from argus_proof.recommend import RecommendConfig
     from argus_proof.recommend import recommend as _recommend
 
     try:
-        config = RecommendConfig(min_pose_diversity=min_pose_diversity, max_pose_cluster_share=max_pose_cluster_share)
+        config = RecommendConfig(
+            min_pose_diversity=min_pose_diversity, max_pose_cluster_share=max_pose_cluster_share, max_leak=max_leak
+        )
     except ValueError as exc:
         typer.echo(f"invalid threshold: {exc}", err=True)
         raise typer.Exit(2) from exc

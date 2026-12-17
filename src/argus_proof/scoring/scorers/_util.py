@@ -10,7 +10,7 @@ import gc
 import importlib
 import math
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -124,6 +124,23 @@ def percentile(sorted_values: list[float], q: float) -> float:
     if lo + 1 >= len(sorted_values):
         return sorted_values[-1]
     return sorted_values[lo] + (pos - lo) * (sorted_values[lo + 1] - sorted_values[lo])
+
+
+def evenly(items: Sequence, limit: int) -> list:
+    """At most *limit* of *items*, evenly spaced (deterministic): how a large training export is sampled."""
+    if len(items) <= limit:
+        return list(items)
+    return [items[(i * len(items)) // limit] for i in range(limit)]
+
+
+def export_label(path: Path, export_dir: Path | None) -> str:
+    """A training image as a report names it: relative to the export, else its file name (never a host path)."""
+    if export_dir is not None:
+        try:
+            return path.resolve().relative_to(export_dir.resolve()).as_posix()
+        except ValueError:
+            pass
+    return path.name
 
 
 def clamp01(value: float) -> float:

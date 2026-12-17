@@ -9,6 +9,8 @@ owns the fix, so a failing eval loops back concretely instead of vaguely:
 * low diversity → the **grid** (token axes) or forge (overfit)
 * pose collapse → **curator** when the training poses are themselves narrow (or the outputs
   match their mix), else the **grid** (generation)
+* a training face leaked into the outputs → **curator** when the matched person is over-represented in
+  the training set, else **forge** (memorised a rarely-seen person: overfit)
 * unsafe outputs → **lens** (data/caption filtering)
 * which checkpoint / LoRA weight to prefer → the cross-run **store**
 * borderline band → **refine** (run HITL)
@@ -32,6 +34,8 @@ from pydantic import BaseModel, Field
 
 from argus_proof.acceptance import (
     _unsafe_rate,  # single source of "what counts as unsafe"
+    leak_unmeasurable,
+    leaked,
     pose_collapsed,
     pose_unmeasurable,
 )
@@ -46,6 +50,10 @@ RecommendStage = Literal["curator", "forge", "lens", "grid", "weight", "checkpoi
 # A coverage divergence (Jensen-Shannon, base 2, 0..1) at or under this means the outputs' pose mix matches the
 # training set's. Not calibrated on a real run yet.
 POSE_LOW_COVERAGE_DIVERGENCE = 0.1
+# A leaked training identity with at least this many times the training set's mean images per identity (and at
+# least LEAK_MIN_OVERREPRESENTED images) is over-represented: a dataset-balance fix. Not calibrated on a real run.
+LEAK_OVERREPRESENTED_FACTOR = 2.0
+LEAK_MIN_OVERREPRESENTED = 3
 
 
 class Recommendation(BaseModel):
@@ -54,8 +62,9 @@ class Recommendation(BaseModel):
     ``value`` and ``threshold`` are the measured metric and the floor it missed
     (both ``[0,1]`` in the same "higher = better" sense as the metric), except for
     the ``unsafe_rate`` metric where ``value`` is the fraction of unsafe images
-    and ``threshold`` is the allowed ceiling, and ``pose_largest_cluster_share``,
-    the share of poses in the largest cluster against its ceiling.
+    and ``threshold`` is the allowed ceiling, ``pose_largest_cluster_share``,
+    the share of poses in the largest cluster against its ceiling, and ``leak_max``, the worst output face's
+    ArcFace cosine to a training face against its ceiling (lower = better).
     """
 
     stage: RecommendStage
@@ -85,6 +94,8 @@ class RecommendConfig(BaseModel):
     # Off by default, like the gate: the pose thresholds are calibrated on synthetic poses only.
     min_pose_diversity: float | None = Field(default=None, ge=0.0, le=1.0)
     max_pose_cluster_share: float = Field(default=0.75, gt=0.0, le=1.0)
+    # Off by default, like the gate: the leak ceiling isn't calibrated on a real run yet.
+    max_leak: float | None = Field(default=None, ge=0.0, le=1.0)
 
     @classmethod
     def from_acceptance(cls, thresholds: AcceptanceThresholds, **overrides: float | None) -> RecommendConfig:
@@ -92,7 +103,7 @@ class RecommendConfig(BaseModel):
 
         Keeps the recommender and :func:`~argus_proof.acceptance.evaluate_acceptance`
         from disagreeing about the same report: the identity and likeness floors, unsafe ceiling,
-        safety floor and pose-collapse thresholds are taken from *thresholds*. The recommend-only floors
+        safety floor, pose-collapse thresholds and leak ceiling are taken from *thresholds*. The recommend-only floors
         (clip_score / aesthetic / preference / diversity) keep their defaults
         unless supplied in *overrides*.
         """
@@ -105,6 +116,7 @@ class RecommendConfig(BaseModel):
             "max_pose_cluster_share": DEFAULT_MAX_POSE_CLUSTER_SHARE
             if thresholds.max_pose_cluster_share is None
             else thresholds.max_pose_cluster_share,
+            "max_leak": thresholds.max_leak,
         }
         fields.update(overrides)
         return cls(**fields)
@@ -275,6 +287,7 @@ def recommend(
             )
 
     recs.extend(_pose_collapse(report, cfg))
+    recs.extend(_face_leak(report, cfg))
 
     if report.verdict.pending:
         recs.append(
@@ -347,6 +360,46 @@ def _pose_collapse(report: EvalReport, cfg: RecommendConfig) -> list[Recommendat
             **evidence,
         )
     return [rec]
+
+
+def _face_leak(report: EvalReport, cfg: RecommendConfig) -> list[Recommendation]:
+    """Route a training-face leak: an output that is one real training person.
+
+    When the matched identity is over-represented in the training set (well above the mean images per identity),
+    the dataset taught it: **curator** (cap the images per person, re-export and retrain). Otherwise the LoRA
+    memorised a person it rarely saw: **forge** (train less). Nothing when the ceiling is off, the leak block isn't
+    measurable (the gate reports that) or no output crosses it.
+    """
+    ceiling = cfg.max_leak
+    leak = report.leak
+    if ceiling is None or leak is None or leak_unmeasurable(leak) is not None:
+        return []
+    over = leaked(leak, ceiling)
+    if not over:
+        return []
+    worst = over[0]
+    evidence = {"metric": "leak_max", "value": worst.similarity, "threshold": ceiling}
+    who = f"{worst.training_image} (training identity {worst.cluster}, {worst.cluster_size} image(s))"
+    mean_size = (leak.training_faces or 0) / (leak.training_clusters or 1)
+    if worst.cluster_size >= LEAK_MIN_OVERREPRESENTED and worst.cluster_size >= LEAK_OVERREPRESENTED_FACTOR * mean_size:
+        return [
+            Recommendation(
+                stage="curator",
+                issue=f"{len(over)} output(s) reproduce a training person, {who}: over-represented "
+                f"({worst.cluster_size} images, {mean_size:.1f} per identity on average)",
+                action="cap the images per person in the export (curator's identity balance), re-export and retrain",
+                **evidence,
+            )
+        ]
+    return [
+        Recommendation(
+            stage="forge",
+            issue=f"{len(over)} output(s) reproduce a training person, {who}",
+            action="the LoRA memorised a person it rarely saw: train less (fewer steps or epochs, lower rank) "
+            "or drop that person's images",
+            **evidence,
+        )
+    ]
 
 
 def _best_across_runs(store: _Sliceable, dimension: str, stage: RecommendStage) -> list[Recommendation]:
