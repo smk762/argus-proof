@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/run/stream` refuses (`409`) a client-supplied `run_id` that already has a stored report or a finished run dir,
   image and speech runs alike, instead of overwriting the report (and its HITL review and refinement) and mixing a new
   grid into the old run dir, or a run `GET /run/{run_id}/stream` can still re-attach to (unless it ended in
-  `error`). A failed run may still be run again under its id.
+  `error`). A run whose generation failed may still be run again under its id.
 - Release images: only the newest final `vX.Y.Z` moves `latest` and `latest-score`. A hotfix tag of an older line
   (v0.4.2 after v0.5.0) no longer repoints them backwards, through either the explicit `latest` tag or
   metadata-action's default `latest=auto`.

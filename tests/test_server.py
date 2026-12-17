@@ -731,6 +731,47 @@ def test_run_stream_refuses_a_run_id_that_is_still_reattachable(suite_client, mo
     assert logs.get("failed-1") is not failed
 
 
+def test_run_stream_retries_a_failed_run_before_its_log_closes_and_one_that_published_nothing(
+    suite_client, monkeypatch
+) -> None:  # noqa: ANN001
+    """A worker releases its claim just before it closes its log, so a client retrying as soon as it reads ``error``
+    isn't refused; nor is a run whose thread never started (an empty log)."""
+    _fake_backend(monkeypatch)
+    logs = suite_client.app.state.run_logs
+    run = {"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "hi", "seeds": [1]}
+
+    closing = logs.open("closing-1")
+    closing.publish({"run_id": "closing-1", "type": "error", "message": "boom"})  # released, not yet closed
+    assert _stream_frames(suite_client, {**run, "run_id": "closing-1"})[-1]["type"] == "complete"
+
+    empty = logs.open("empty-1")
+    empty.close()
+    assert _stream_frames(suite_client, {**run, "run_id": "empty-1"})[-1]["type"] == "complete"
+
+
+def test_run_stream_releases_its_claim_when_the_existence_check_raises(suite_client, monkeypatch) -> None:  # noqa: ANN001
+    """An unreadable reports dir is a 500 for that request, not a run_id held as "already generating" until a
+    restart."""
+    from argus_proof.reports import ReportStore
+
+    _fake_backend(monkeypatch)
+    run = {"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "hi", "seeds": [1], "run_id": "p-1"}
+
+    has = ReportStore.has
+    broken = [True]
+
+    def denied(self, run_id: str) -> bool:  # noqa: ANN001
+        if broken:
+            raise PermissionError(13, "Permission denied")
+        return has(self, run_id)
+
+    monkeypatch.setattr(ReportStore, "has", denied)
+    with pytest.raises(PermissionError):
+        suite_client.post("/run/stream", json=run)
+    broken.clear()
+    assert _stream_frames(suite_client, run)[-1]["type"] == "complete"
+
+
 def test_run_stream_without_prompt_or_export_400(suite_client: TestClient) -> None:
     resp = suite_client.post("/run/stream", json={"lora": "l", "base_checkpoint": "c"})
     assert resp.status_code == 400

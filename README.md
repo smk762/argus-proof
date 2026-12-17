@@ -125,8 +125,9 @@ run), and `training_run_id` (argus-forge's `RunEvent.run_id`, recorded in the ru
 `RunManifest`). An unknown or repeated scorer, an unknown category or an unknown
 gate metric is a `422`. A `run_id` the client picks must be new: one with a stored
 report, a finished run dir, or a run `GET /run/{run_id}/stream` still re-attaches
-to is a `409` (purge it, or pick another); a run that failed may be run again
-under its id.
+to is a `409` (pick another, or purge it in devmode); a run whose generation
+failed may be run again under its id (one whose scoring failed keeps its grid, so
+its id stays taken).
 
 A run outlives the request that started it. A client that disconnects from `POST /run/stream` stops watching; the
 run goes on, scores and stores its report (there is no cancel). A shutdown waits up to 5 minutes for runs still
@@ -369,7 +370,7 @@ start, and a CLI run stops. A typo no longer reads as "safety scorer not configu
 
 **Health.** `GET /health` answers argus-cortex's `ServiceHealth`: `service`, `version`, `status`, `started_at`,
 `wire` (`{"proof_version": ...}`), `capabilities`, `checks`, `read_only`, `build` and `peer`, with proof's `devmode`
-beside them. `capabilities` is always `report_manifest`, plus `score` when the host isn't read-only and `purge` when
+beside them. `capabilities` is always `report_manifest` and `run_reattach`, plus `score` when the host isn't read-only and `purge` when
 devmode is on and the host isn't read-only. The fields it had before are unchanged. Proof has no loading phase and probes no dependency there, so
 `status` is `ok` and `checks` is empty; `GET /health?checks=0` is the same body.
 
