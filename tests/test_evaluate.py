@@ -81,6 +81,31 @@ def test_backend_from_env_remote_needs_url(monkeypatch) -> None:  # noqa: ANN001
         backend_from_env("remote")
 
 
+def test_backend_from_env_remote_plaintext_http_requires_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_proof.backends.remote import RemoteBackend
+
+    monkeypatch.setenv("PROOF_REMOTE_URL", "http://svc.example")
+    monkeypatch.setenv("PROOF_REMOTE_API_KEY", "secret")
+    monkeypatch.delenv("PROOF_REMOTE_ALLOW_HTTP", raising=False)
+    with pytest.raises(BackendError, match="PROOF_REMOTE_ALLOW_HTTP"):
+        backend_from_env("remote")
+
+    monkeypatch.setenv("PROOF_REMOTE_ALLOW_HTTP", "0")
+    with pytest.raises(BackendError, match="PROOF_REMOTE_ALLOW_HTTP"):
+        backend_from_env("remote")
+
+    monkeypatch.setenv("PROOF_REMOTE_ALLOW_HTTP", "1")
+    backend = backend_from_env("remote")
+    assert isinstance(backend, RemoteBackend)
+    assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+    monkeypatch.delenv("PROOF_REMOTE_ALLOW_HTTP", raising=False)
+    monkeypatch.setenv("PROOF_REMOTE_URL", "https://svc.example")
+    https_backend = backend_from_env("remote")
+    assert isinstance(https_backend, RemoteBackend)
+    assert https_backend.transport.headers["Authorization"] == "Bearer secret"
+
+
 def test_backend_from_env_unknown_name(monkeypatch, tmp_path: Path) -> None:  # noqa: ANN001
     monkeypatch.setenv("PROOF_MODELS_DIR", str(tmp_path))
     with pytest.raises(BackendError, match="unknown generation backend"):
@@ -439,3 +464,71 @@ def test_a_non_face_run_leaves_arcface_identity_none(tmp_path: Path, monkeypatch
     assert {img.metrics.identity for img in as_identity.images} == {0.0}
     as_concept = evaluate.score_images(manifest, images, references=[refs / "ref.png"], target_category="concept")
     assert {img.metrics.identity for img in as_concept.images} == {None}
+
+
+# -- score_files: the echoed filenames and crops ------------------------------
+
+
+class _NameScorer:
+    """A CPU scorer that reads each image's position from its name (``gen-3.png`` -> 0.3)."""
+
+    metric = "aesthetic"
+    uses_gpu = False
+
+    def __init__(self) -> None:
+        self.scored: list[str] = []
+
+    def is_available(self) -> bool:
+        return True
+
+    def score(self, image_path: Path, ctx) -> float:  # noqa: ANN001
+        self.scored.append(Path(image_path).name)
+        return int(Path(image_path).stem.split("-")[1]) / 10
+
+    def provenance(self):  # noqa: ANN201
+        from argus_proof.models import ScorerProvenance
+
+        return ScorerProvenance(name="name", metric=self.metric)
+
+
+def _scorable(tmp_path: Path, n: int) -> tuple[Path, list[Path]]:
+    export = tmp_path / "export"
+    _photo(export / "references" / "ref.png", seed=1)
+    _photo(export / "train" / "t.png", seed=2)
+    images = [_photo(tmp_path / f"gen-{i}.png", seed=10 + i) for i in range(n)]
+    return export, images
+
+
+@pytest.mark.parametrize("short", ["filenames", "crops"])
+def test_score_files_refuses_a_short_filenames_or_crops_list_before_scoring(tmp_path: Path, short: str) -> None:
+    export, images = _scorable(tmp_path, 3)
+    scorer = _NameScorer()
+    with pytest.raises(EvaluateError, match=f"2 {short} for 3 images"):
+        evaluate.score_files(images, export_dir=export, scorers=[], built=[scorer], **{short: [None, None]})
+    assert scorer.scored == []  # refused before the scoring pass, not after it
+
+
+def test_score_files_pairs_each_row_with_its_own_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_proof.scoring import orchestrator
+
+    export, images = _scorable(tmp_path, 3)
+    real = orchestrator.score_metrics
+    monkeypatch.setattr(orchestrator, "score_metrics", lambda *a: list(reversed(real(*a))))
+    result = evaluate.score_files(
+        images, export_dir=export, scorers=[], built=[_NameScorer()], filenames=["a.png", "b.png", "c.png"]
+    )
+    assert [(img.index, img.filename, img.metrics.aesthetic) for img in result.images] == [
+        (0, "a.png", 0.0),
+        (1, "b.png", 0.1),
+        (2, "c.png", 0.2),
+    ]
+
+
+def test_score_files_refuses_rows_that_are_not_one_per_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_proof.scoring import orchestrator
+
+    export, images = _scorable(tmp_path, 3)
+    real = orchestrator.score_metrics
+    monkeypatch.setattr(orchestrator, "score_metrics", lambda *a: real(*a)[1:])
+    with pytest.raises(EvaluateError, match="2 rows for 3 images"):
+        evaluate.score_files(images, export_dir=export, scorers=[], built=[_NameScorer()])

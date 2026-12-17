@@ -68,6 +68,8 @@ DEFAULT_COMFYUI_URL = "http://127.0.0.1:8188"
 ENV_A1111_URL = "A1111_BASE_URL"
 ENV_REMOTE_URL = "PROOF_REMOTE_URL"
 ENV_REMOTE_API_KEY = "PROOF_REMOTE_API_KEY"
+ENV_REMOTE_ALLOW_HTTP = "PROOF_REMOTE_ALLOW_HTTP"
+_TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
 ENV_RUNS_DIR = "ARGUS_PROOF_RUNS_DIR"
 ENV_LIKENESS_MODEL = "PROOF_LIKENESS_MODEL"
 
@@ -189,7 +191,13 @@ def backend_from_env(
         url = os.environ.get(ENV_REMOTE_URL)
         if not url:
             raise EvaluateError("PROOF_BACKEND=remote needs PROOF_REMOTE_URL set to the hosted generation endpoint")
-        return get_backend("remote", base_url=url, api_key=os.environ.get(ENV_REMOTE_API_KEY) or None)
+        allow_http = os.environ.get(ENV_REMOTE_ALLOW_HTTP, "").strip().lower() in _TRUTHY_ENV
+        return get_backend(
+            "remote",
+            base_url=url,
+            api_key=os.environ.get(ENV_REMOTE_API_KEY) or None,
+            allow_insecure_http=allow_http,
+        )
     # Unknown name: let get_backend raise its BackendError naming the known set.
     return get_backend(resolved)
 
@@ -675,6 +683,10 @@ def score_files(
     from argus_proof.scoring.orchestrator import score_metrics
     from argus_proof.scoring.summary import metric_means
 
+    # Before any work: a short list would only fail once the leased GPU pass is done.
+    for label, echoed in (("filenames", filenames), ("crops", crops)):
+        if echoed is not None and len(echoed) != len(images):
+            raise EvaluateError(f"{len(echoed)} {label} for {len(images)} images")
     references = reference_images(Path(export_dir) / REFERENCES_DIR)
     if not references:
         raise EvaluateError(f"export {Path(export_dir).name!r} has no {REFERENCES_DIR}/ images to score against")
@@ -700,12 +712,21 @@ def score_files(
     rows, provenance = _score_leased(live, work, caller=caller, coordinator=gpu_coordinator, priority=priority)
     names = filenames or [None] * len(images)
     boxes = crops or [None] * len(images)
+    # Pair each row with its image by id, not by position: a dropped or reordered row must not shift every later
+    # filename and crop onto the wrong image.
+    by_id = {row.image_id: row for row in rows}
+    if len(rows) != len(gens) or set(by_id) != {g.image_id for g in gens}:
+        raise EvaluateError(f"scoring returned {len(rows)} rows for {len(gens)} images, not one per image")
     return ScoreResult(
         images=[
             ScoredImage(
-                index=i, filename=names[i], crop=boxes[i], metrics=row.metrics, content_rating=row.content_rating
+                index=i,
+                filename=names[i],
+                crop=boxes[i],
+                metrics=by_id[g.image_id].metrics,
+                content_rating=by_id[g.image_id].content_rating,
             )
-            for i, row in enumerate(rows)
+            for i, g in enumerate(gens)
         ],
         means=metric_means(rows),
         n_images=len(rows),

@@ -56,18 +56,6 @@
    "count": 1
   },
   {
-   "rule": "dockerfile-user-copy",
-   "path": "tests/test_must_never.py",
-   "text": "created = re.compile(r\"\\buseradd\\b.*(?:--uid[ =]|-u\\s+)1000\\b.*\\s\" + name + r\"\\s*$\")",
-   "count": 1
-  },
-  {
-   "rule": "dockerfile-user-copy",
-   "path": "tests/test_must_never.py",
-   "text": "users = [m.group(1).strip() for line in final if (m := re.match(r\"USER\\s+(\\S.*)\", line, re.IGNORECASE))]",
-   "count": 1
-  },
-  {
    "rule": "entrypoints-on-top",
    "path": "src/argus_proof/cli.py",
    "text": "\"\"\"argus-proof CLI \u2014 ``inspect``, ``run``, ``score``, ``report``, ``serve`` and friends.",

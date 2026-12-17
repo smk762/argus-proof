@@ -445,7 +445,9 @@ def test_run_stream_scores_under_a_batch_lease(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(evaluate, "backend_from_env", lambda *a, **k: FakeBackend())
     monkeypatch.setattr(evaluate, "default_scorers", lambda: [GpuScorer(coordinator)])
     monkeypatch.setattr(gpu, "default_coordinator", lambda: coordinator)
-    client = TestClient(create_app(reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs")))
+    client = TestClient(
+        create_app(open_without_token=True, reports_dir=str(tmp_path / "reports"), runs_dir=str(tmp_path / "runs"))
+    )
     resp = client.post(
         "/run/stream",
         json={"lora": "subject.safetensors", "base_checkpoint": "sdxl.safetensors", "prompt": "p", "seeds": [1]},

@@ -65,8 +65,47 @@ def test_get_backend_constructs_remote() -> None:
 
 
 def test_api_key_becomes_bearer_header() -> None:
-    backend = RemoteBackend("http://svc.example", api_key="secret")
+    backend = RemoteBackend("https://svc.example", api_key="secret")
     assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+
+def test_api_key_refuses_plaintext_http_for_non_loopback() -> None:
+    with pytest.raises(BackendError, match="plaintext HTTP") as exc_info:
+        RemoteBackend("http://svc.example", api_key="secret")
+    assert "secret" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8104", "http://localhost:8104", "http://[::1]:8104"])
+def test_api_key_allows_loopback_http(url: str) -> None:
+    backend = RemoteBackend(url, api_key="secret")
+    assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+
+def test_api_key_allows_plaintext_http_with_explicit_opt_in() -> None:
+    backend = RemoteBackend("http://svc.example", api_key="secret", allow_insecure_http=True)
+    assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+
+def test_api_key_refuses_non_http_scheme_even_with_opt_in() -> None:
+    with pytest.raises(BackendError, match="https://"):
+        RemoteBackend("ftp://svc.example", api_key="secret", allow_insecure_http=True)
+
+
+def test_uppercase_https_scheme_allowed_with_api_key() -> None:
+    backend = RemoteBackend("HTTPS://svc.example", api_key="secret")
+    assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+
+def test_plaintext_http_without_api_key_still_allowed() -> None:
+    backend = RemoteBackend("http://svc.example")
+    assert "Authorization" not in backend.transport.headers
+
+
+@pytest.mark.parametrize("bad_key", ["secret\n", "secret\r\nEvil: 1", "secret\r\n folded", "secret\x00"])
+def test_api_key_refuses_control_characters_without_leaking_token(bad_key: str) -> None:
+    with pytest.raises(BackendError, match="control characters") as exc_info:
+        RemoteBackend("https://svc.example", api_key=bad_key)
+    assert "secret" not in str(exc_info.value)
 
 
 def test_generate_posts_spec_and_trusts_service_manifest(tmp_path: Path) -> None:

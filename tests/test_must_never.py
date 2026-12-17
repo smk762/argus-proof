@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import ast
+import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+import pytest
+from dockerfile_parser import Instruction, Stage, instructions, stages
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "argus_proof"
@@ -191,8 +196,45 @@ def test_the_image_fetches_no_model_weights() -> None:
     # that downloads weights while it installs.
     assert _runtime_stage_problems((ROOT / "Dockerfile").read_text(encoding="utf-8")) == []
     # ...but it still ships the GPU tenant manifest where argus-cortex looks for it (the working directory, /app).
-    final = _dockerfile_stages()[-1][2]
-    assert any(line.upper().startswith("COPY ") and line.split()[-1] == "/app/gpu-tenant.yaml" for line in final), final
+    assert "/app/gpu-tenant.yaml" in _copied_to(_dockerfile_stages()[-1]), "the final stage copies no gpu-tenant.yaml"
+
+
+def _copied_to(stage: Stage) -> set[str]:
+    """Where the stage's COPY/ADD instructions put files: a relative destination is under that instruction's WORKDIR,
+    and a destination that is a directory (a trailing ``/``, ``.``, the WORKDIR itself, or several sources) takes
+    each source's basename (audit pack-argus-proof-d94a5074a9)."""
+    landed: set[str] = set()
+    for ins in stage.instructions:
+        if ins.keyword not in ("COPY", "ADD") or len(ins.operands) < 2:
+            continue
+        *sources, dest = ins.operands
+        target = ins.expand(dest)
+        if target is None:
+            continue
+        resolved = posixpath.normpath(posixpath.join(ins.workdir, target))
+        is_dir = target.endswith("/") or target in (".", "./") or resolved == ins.workdir or len(sources) > 1
+        landed.update(posixpath.join(resolved, posixpath.basename(src.rstrip("/"))) for src in sources if is_dir)
+        if not is_dir:
+            landed.add(resolved)
+    return landed
+
+
+def test_the_manifest_is_found_however_its_copy_is_spelled() -> None:
+    head = "FROM python:3.11-slim AS build\nFROM python:3.11-slim\nWORKDIR /app\n"
+    for copy in (
+        "COPY --from=build /src/gpu-tenant.yaml /app/gpu-tenant.yaml\n",
+        "COPY --from=build /src/gpu-tenant.yaml /app/\n",
+        "COPY --from=build /src/gpu-tenant.yaml .\n",
+        "COPY --from=build /src/gpu-tenant.yaml gpu-tenant.yaml\n",
+        "COPY\t--from=build /src/gpu-tenant.yaml /app\n",
+        "  copy --from=build \\\n    /src/gpu-tenant.yaml ./\n",
+    ):
+        assert "/app/gpu-tenant.yaml" in _copied_to(stages(head + copy)[-1]), copy
+    for copy in (
+        "COPY --from=build /src/gpu-tenant.yaml /etc/\n",
+        "COPY --from=build /src/gpu-tenant.yaml /app/x.yaml\n",
+    ):
+        assert "/app/gpu-tenant.yaml" not in _copied_to(stages(head + copy)[-1]), copy
 
 
 # Every image a stage may start FROM, by repository (tag and digest stripped): code only.
@@ -211,66 +253,56 @@ def _repository(image: str) -> str:
     return f"{head}/{last.split(':', 1)[0]}" if head else last.split(":", 1)[0]
 
 
-def _dockerfile_stages(text: str | None = None) -> list[tuple[str, str | None, list[str]]]:
-    """``(base image, alias, instructions)`` per stage, with continuation lines joined and comments dropped.
-
-    ``FROM`` flags (``--platform=…``) are skipped, so the base is the image, not the flag
-    (audit pack-argus-proof-51ebaf2dc3)."""
-    if text is None:
-        text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    joined = re.sub(r"\\\r?\n", " ", text)
-    stages: list[tuple[str, str | None, list[str]]] = []
-    for line in (raw.strip() for raw in joined.splitlines()):
-        if not line or line.startswith("#"):
-            continue
-        if line.upper().startswith("FROM "):
-            words = [w for w in line.split()[1:] if not w.startswith("--")]
-            alias = words[2] if len(words) >= 3 and words[1].upper() == "AS" else None
-            stages.append((words[0], alias, []))
-        elif stages:
-            stages[-1][2].append(line)
-    return stages
+def _dockerfile_stages(text: str | None = None) -> list[Stage]:
+    """The Dockerfile's stages as BuildKit reads them (tests/dockerfile_parser.py): continuations joined, comment
+    lines dropped even inside a continuation (audit pack-argus-proof-97bed1a07b), the keyword split from its arguments
+    on any whitespace (pack-argus-proof-8bbb8e4582), ``FROM`` flags (``--platform=…``) skipped
+    (pack-argus-proof-51ebaf2dc3) and build args expanded."""
+    return stages((ROOT / "Dockerfile").read_text(encoding="utf-8") if text is None else text)
 
 
 def _runtime_stage_problems(text: str) -> list[str]:
     """Why the runtime (last) stage could carry something other than code, or [] if it can't.
 
-    Every base image is a code-only one. The runtime stage takes nothing from the build context: each COPY/ADD and
-    each bind mount names a source with ``--from=`` / ``from=``, that source is an earlier stage of this file or an
-    allowed external image, and the paths it takes are the allowed ones."""
-    stages = _dockerfile_stages(text)
+    Every base image is a code-only one. The runtime stage takes nothing from the build context: each COPY/ADD, each
+    bind mount and each mount seeded ``from=`` a stage or an image (a cache mount too: pack-argus-proof-96f45bb84a)
+    names a source with ``--from=`` / ``from=``, that source is an earlier stage of this file or an allowed external
+    image, and the paths it takes are the allowed ones. A source or base that names a build arg with no default can't
+    be checked, so it is a problem."""
+    parsed = _dockerfile_stages(text)
     problems = [
-        f"base image {base!r} is not code-only" for base, _, _ in stages if _repository(base) not in CODE_ONLY_IMAGES
+        f"base image {s.raw_base!r} is not code-only"
+        for s in parsed
+        if s.base is None or _repository(s.base) not in CODE_ONLY_IMAGES
     ]
-    earlier = {alias.lower(): base for base, alias, _ in stages[:-1] if alias}
-    earlier.update({str(i): base for i, (base, _, _) in enumerate(stages[:-1])})
+    earlier = {s.alias.lower() for s in parsed[:-1] if s.alias} | {str(i) for i in range(len(parsed) - 1)}
 
-    def check(kind: str, source: str | None, paths: list[str], line: str) -> None:
-        if source is None:
-            problems.append(f"{kind} from the build context: {line}")
+    def check(kind: str, raw: str | None, paths: list[str], ins: Instruction) -> None:
+        source = None if raw is None else ins.expand(raw)
+        if raw is None:
+            problems.append(f"{kind} from the build context: {ins}")
+        elif source is None:
+            problems.append(f"{kind} from {raw!r}, a build arg with no default: {ins}")
         elif source.lower() in earlier:
             bad = [p for p in paths if p not in BUILD_STAGE_SOURCES]
             if bad:
                 problems.append(
-                    f"{kind} takes {bad} from stage {source!r}, not only {sorted(BUILD_STAGE_SOURCES)}: {line}"
+                    f"{kind} takes {bad} from stage {source!r}, not only {sorted(BUILD_STAGE_SOURCES)}: {ins}"
                 )
         elif _repository(source) in EXTERNAL_COPY_SOURCES:
             bad = [p for p in paths if p not in EXTERNAL_COPY_SOURCES[_repository(source)]]
             if bad:
-                problems.append(f"{kind} takes {bad} from image {source!r}: {line}")
+                problems.append(f"{kind} takes {bad} from image {source!r}: {ins}")
         else:
-            problems.append(f"{kind} from {source!r}, which is neither an earlier stage nor an allowed image: {line}")
+            problems.append(f"{kind} from {source!r}, which is neither an earlier stage nor an allowed image: {ins}")
 
-    for line in stages[-1][2] if stages else []:
-        words = line.split()
-        if words[0].upper() in ("COPY", "ADD"):
-            flags = {k.lower(): v for k, _, v in (w[2:].partition("=") for w in words[1:] if w.startswith("--"))}
-            args = [w for w in words[1:] if not w.startswith("--")]
-            check(words[0].upper(), flags.get("from"), args[:-1], line)
-        for mount in re.findall(r"--mount=(\S+)", line):
-            opts = dict(o.partition("=")[::2] for o in mount.split(","))
-            if opts.get("type", "bind") == "bind":
-                check("mount", opts.get("from") or None, [opts.get("source") or opts.get("src") or "/"], line)
+    for ins in parsed[-1].instructions if parsed else []:
+        if ins.keyword in ("COPY", "ADD"):
+            check(ins.keyword, ins.flag("from"), ins.operands[:-1], ins)
+        for mount in ins.mounts:
+            kind = mount.get("type") or "bind"
+            if kind == "bind" or mount.get("from"):
+                check(f"{kind} mount", mount.get("from") or None, [mount.get("source") or mount.get("src") or "/"], ins)
     return problems
 
 
@@ -283,7 +315,8 @@ def test_the_runtime_stage_check_catches_every_way_in() -> None:
         "RUN --mount=type=bind,from=build,source=/dist,target=/dist pip install /dist/*.whl\n"
     )
     assert _runtime_stage_problems(ok) == []
-    assert _dockerfile_stages(ok)[0][:2] == ("python:3.11-slim", "build")
+    assert (_dockerfile_stages(ok)[0].base, _dockerfile_stages(ok)[0].alias) == ("python:3.11-slim", "build")
+    assert _runtime_stage_problems(ok + "RUN --mount=type=cache,target=/root/.cache true\n") == []
     for bad in (
         "FROM --platform=linux/amd64 ghcr.io/x/weights:1 AS build\n",  # a --platform flag hid the base image
         "COPY --from=ghcr.io/x/weights:latest /models /app/models\n",  # an external image, not a stage
@@ -292,6 +325,16 @@ def test_the_runtime_stage_check_catches_every_way_in() -> None:
         "RUN --mount=type=bind,from=someimage,source=/models,target=/m cp -r /m /models\n",
         "RUN --mount=type=bind,source=/,target=/ctx cp -r /ctx /app\n",  # the build context
         "COPY weights.bin /app/\n",
+        # A cache mount seeded from an image, or from a stage path that isn't allowed (pack-argus-proof-96f45bb84a).
+        "RUN --mount=type=cache,from=ghcr.io/x/weights:1,source=/models,target=/x cp -r /x /app\n",
+        "RUN --mount=type=cache,from=build,source=/src,target=/x cp -r /x /app\n",
+        # A tab after FROM no longer merges this stage into the previous one (pack-argus-proof-8bbb8e4582).
+        "FROM\tpython:3.11-slim\nCOPY weights.bin /app/\n",
+        "FROM\tghcr.io/x/weights:1\n",
+        # A comment line inside a continuation no longer splits the COPY in two (pack-argus-proof-97bed1a07b).
+        "COPY \\\n# the weights\n  weights.bin /app/\n",
+        # A build arg with no default: the build could name any image.
+        "ARG W\nCOPY --from=$W /models /app/models\n",
     ):
         assert _runtime_stage_problems(ok + bad) != [], bad
 
@@ -300,14 +343,17 @@ def _weight_fetches(text: str) -> list[str]:
     """The banned names a Dockerfile spells, in its raw text or in its instructions as Docker runs them: continuation
     lines joined (``hf \\`` then ``download``), whitespace runs collapsed and shell quotes dropped (``"hug""gingface"``)
     (audit pack-argus-proof-98467e4c68). A backslash before any other character is a shell escape (``hug\\gingface``,
-    ``hf\\ download``), and ``${IFS}`` / ``${}`` are removed so they cannot split a banned name
-    (pack-argus-proof-5fb9039cff)."""
+    ``hf\\ download``), and ``${}`` is removed so it cannot split a banned name (pack-argus-proof-5fb9039cff).
+    ``$IFS`` / ``${IFS}`` is read both ways: as the whitespace the shell makes of it (``hf${IFS}download`` is
+    ``hf download``) and as nothing (``hug${IFS}gingface``) (pack-argus-proof-de4f28ccc3, pack-argus-proof-1a242923cd)."""
     banned = ("huggingface", "hf_hub", "snapshot_download", "hf download", "llama", "nudenet", *WEIGHT_SUFFIXES)
-    instructions = " ".join(line for _, _, lines in _dockerfile_stages(text) for line in lines)
-    unescaped = re.sub(r"\\(.)", r"\1", instructions)
-    deobf = re.sub(r"\$\{(?:IFS)?\}", "", unescaped)
-    normalised = re.sub(r"\s+", " ", re.sub(r"[\"']", "", deobf)).lower()
-    return [b for b in banned if b in text.lower() or b in normalised]
+    joined = " ".join(str(ins) for ins in instructions(text))
+    unescaped = re.sub(r"\\(.)", r"\1", joined).replace("${}", "")
+    ifs = re.compile(r"\$(?:\{IFS[^}]*\}|IFS(?!\w))")
+    normalised = [
+        re.sub(r"\s+", " ", re.sub(r"[\"']", "", ifs.sub(spelling, unescaped))).lower() for spelling in (" ", "")
+    ]
+    return [b for b in banned if b in text.lower() or any(b in n for n in normalised)]
 
 
 def test_a_split_or_quoted_weight_fetch_is_caught() -> None:
@@ -319,32 +365,110 @@ def test_a_split_or_quoted_weight_fetch_is_caught() -> None:
         "FROM python:3.11-slim\nRUN hug\\gingface\n",
         "FROM python:3.11-slim\nRUN hf\\ download meta/x\n",
         "FROM python:3.11-slim\nRUN hug${IFS}gingface\n",
+        "FROM python:3.11-slim\nRUN hf${IFS}download meta/x\n",
+        "FROM python:3.11-slim\nRUN hf$IFS'download' meta/x\n",
+        "FROM python:3.11-slim\nRUN hug\\\ngingface\n",  # BuildKit joins a continuation with no space
+        "FROM python:3.11-slim\nRUN hf \\\n# a comment\n  download meta/x\n",
         "FROM python:3.11-slim\nRUN $'huggingface'\n",
     ):
         assert _weight_fetches(text) != [], text
     assert _weight_fetches("FROM python:3.11-slim\nRUN pip install pillow\n") == []
 
 
-def _final_stage_user_problem(text: str) -> str | None:
+# useradd's options (shadow-utils), with whether each takes a value. getopt_long also takes a unique prefix of a long one.
+# fmt: off
+_USERADD_LONG = dict.fromkeys((
+    "base-dir", "comment", "home-dir", "expiredate", "inactive", "gid", "groups", "skel", "key", "password", "root",
+    "prefix", "shell", "uid", "selinux-user", "selinux-range",
+), True) | dict.fromkeys((
+    "add-subids-for-system", "btrfs-subvolume-home", "defaults", "help", "no-log-init", "create-home",
+    "no-create-home", "no-user-group", "non-unique", "system", "user-group",
+), False)
+# fmt: on
+_USERADD_SHORT_VALUE, _USERADD_SHORT_FLAG = set("bcdefgGkKpPRsuZ"), set("DhlmMNorU")
+
+
+def _useradd(args: list[str]) -> tuple[str | None, list[str]] | None:
+    """``(uid, operands)`` of one useradd invocation, read as its getopt_long does: options and operands in any order
+    (``useradd --uid 1000 proof --shell /bin/sh`` creates ``proof``: pack-argus-proof-1987e57c72), ``--uid=1000``,
+    ``-u1000`` and clustered short flags (``-mu 1000``) included. ``None`` when an option is unknown or ambiguous,
+    which useradd would refuse."""
+    uid, operands, i = None, [], 0
+    while i < len(args):
+        arg, i = args[i], i + 1
+        if arg == "--":
+            operands += args[i:]
+            break
+        if arg.startswith("--"):
+            name, eq, value = arg[2:].partition("=")
+            matches = [o for o in _USERADD_LONG if o == name] or [o for o in _USERADD_LONG if o.startswith(name)]
+            if len(matches) != 1:
+                return None
+            if _USERADD_LONG[matches[0]] and not eq:
+                value, i = (args[i] if i < len(args) else ""), i + 1
+            if matches[0] == "uid":
+                uid = value
+        elif arg.startswith("-") and arg != "-":
+            for j, c in enumerate(arg[1:], start=2):
+                if c in _USERADD_SHORT_VALUE:
+                    value = arg[j:]
+                    if not value:
+                        value, i = (args[i] if i < len(args) else ""), i + 1
+                    if c == "u":
+                        uid = value
+                    break
+                if c not in _USERADD_SHORT_FLAG:
+                    return None
+        else:
+            operands.append(arg)
+    return uid, operands
+
+
+def _commands(run: str) -> list[list[str]]:
+    """The simple commands of a RUN's shell line, split at ``&&``, ``||``, ``;``, ``|`` and the like, quoting honoured
+    (a ``useradd`` inside an ``echo "…"`` is not a command). An unparseable line has none."""
+    lexer = shlex.shlex(run, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    commands: list[list[str]] = [[]]
+    try:
+        for token in lexer:
+            if token and set(token) <= set(lexer.punctuation_chars):
+                commands.append([])
+            else:
+                commands[-1].append(token)
+    except ValueError:
+        return []
+    return [c for c in commands if c]
+
+
+def _creates_uid_1000(command: list[str], name: str) -> bool:
+    """Whether *command* is a useradd that creates *name* with uid 1000: the name is its one operand."""
+    at = next((k for k, word in enumerate(command) if posixpath.basename(word) == "useradd"), None)
+    parsed = None if at is None else _useradd(command[at + 1 :])
+    return parsed is not None and parsed[1] == [name] and (parsed[0] or "").isdigit() and int(parsed[0] or "") == 1000
+
+
+def _final_stage_user_problem(text: str) -> str | None:  # nosemgrep: dockerfile-user-copy proof pins uid 1000
     """Why the image would run as root, or None. USER does not carry across FROM, so only the final stage counts
     (audit pack-argus-proof-77a315c79e); a USER separated by a tab counts too (pack-argus-proof-3e3960c5cb); and the
     useradd that creates the user with uid 1000 must be a RUN of that stage, not a comment or another stage
-    (pack-argus-proof-dcfd160a4c). The short ``-u 1000`` form counts, and the username has to be that RUN's last
-    operand (pack-argus-proof-5b1e25593a). Comments are already dropped and continuations joined (CRLF too)."""
-    stages = _dockerfile_stages(text)
-    final = stages[-1][2] if stages else []
-    users = [m.group(1).strip() for line in final if (m := re.match(r"USER\s+(\S.*)", line, re.IGNORECASE))]
+    (pack-argus-proof-dcfd160a4c). The uid and the username come from the same useradd invocation: the username is
+    its one operand, and its uid option is 1000 (pack-argus-proof-90b88853f3). The instructions are read as BuildKit
+    reads them (tests/dockerfile_parser.py). It stays here, beside argus-ci's shared check_dockerfile_user.py, because
+    proof's rule is uid 1000 (INVARIANTS.md) and the shared check takes any non-root uid."""
+    parsed = _dockerfile_stages(text)
+    final = parsed[-1].instructions if parsed else []
+    users = [ins for ins in final if ins.keyword == "USER"]
     if not users:
         return "the final stage sets no USER, so the container runs as root"
-    user = users[-1]
-    if user.split(":", 1)[0] in {"root", "0"}:
+    user = users[-1].expand(users[-1].rest.strip().strip("\"'"))
+    if user is None:
+        return f"the final stage's USER {users[-1].rest} names a build arg with no default"
+    name = user.split(":", 1)[0]
+    if name in {"root", "0"}:
         return f"the final stage's USER is {user}"
-    name = re.escape(user.split(":", 1)[0])
-    runs = [line for line in final if re.match(r"RUN\s", line, re.IGNORECASE)]
-    created = re.compile(r"\buseradd\b.*(?:--uid[ =]|-u\s+)1000\b.*\s" + name + r"\s*$")
-    # The username is useradd's own last operand. A later command in the same RUN (``&& mkdir``) must not hide it,
-    # and a name that only appears earlier in the useradd (``proof --shell /bin/sh``) does not count.
-    if not any(created.search(part.strip()) for line in runs for part in re.split(r"\s*(?:&&|;)\s*", line)):
+    runs = [ins for ins in final if ins.keyword == "RUN"]
+    if not any(_creates_uid_1000(command, name) for ins in runs for command in _commands(ins.command)):
         return f"no RUN in the final stage creates {user} with uid 1000"
     return None
 
@@ -368,15 +492,29 @@ def test_a_root_runtime_user_is_caught_however_it_is_spelled() -> None:
         ok + "user 0:0\n",
         "FROM python:3.11-slim\n# RUN useradd --uid 1000 proof\nUSER proof\n",  # a commented-out useradd
         'FROM python:3.11-slim\nLABEL note="useradd --uid 1000 proof"\nUSER proof\n',  # not a RUN
-        # The username is not the last operand, so this did not create USER proof.
-        "FROM python:3.11-slim\nRUN useradd --uid 1000 proof --shell /bin/sh\nUSER proof\n",
+        'FROM python:3.11-slim\nRUN echo "x; useradd --uid 1000 proof"\nUSER proof\n',  # quoted, not run
+        # The uid and the name come from different useradd invocations, or the name is an option's value
+        # (pack-argus-proof-90b88853f3).
+        "FROM python:3.11-slim\nRUN useradd --uid 1001 proof && useradd --uid 1000 other\nUSER proof\n",
+        "FROM python:3.11-slim\nRUN useradd --uid 1000 --comment proof\nUSER proof\n",
+        "FROM python:3.11-slim\nRUN useradd --uid 1000 --home-dir /x other proof\nUSER proof\n",
+        "FROM python:3.11-slim\nRUN useradd -u 10001 proof\nUSER proof\n",
+        "FROM python:3.11-slim\nARG WHO\nRUN useradd --uid 1000 proof\nUSER $WHO\n",
     ):
         assert _final_stage_user_problem(bad) is not None, bad
-    # A useradd split over continuation lines, CRLF included, still counts.
-    split = "FROM python:3.11-slim\r\nRUN useradd \\\r\n  --uid 1000 proof\r\nUSER proof\r\n"
-    assert _final_stage_user_problem(split) is None
-    short = "FROM python:3.11-slim\nRUN useradd -u 1000 proof\nUSER proof\n"
-    assert _final_stage_user_problem(short) is None
+    for good in (
+        # A useradd split over continuation lines, CRLF included, still counts.
+        "FROM python:3.11-slim\r\nRUN useradd \\\r\n  --uid 1000 proof\r\nUSER proof\r\n",
+        "FROM python:3.11-slim\nRUN useradd -u 1000 proof\nUSER proof\n",
+        "FROM python:3.11-slim\nRUN useradd -mu1000 proof\nUSER proof\n",
+        "FROM python:3.11-slim\nRUN useradd --uid=1000 proof && mkdir /x\nUSER proof\n",
+        # getopt_long reorders: options after the login name still apply (pack-argus-proof-1987e57c72).
+        "FROM python:3.11-slim\nRUN useradd --uid 1000 proof --shell /bin/sh\nUSER proof\n",
+        "FROM python:3.11-slim\nRUN useradd proof --uid 1000\nUSER proof\n",
+        "FROM python:3.11-slim\nRUN useradd --home /home/proof --uid 1000 proof\nUSER proof:proof\n",
+        "FROM python:3.11-slim\nARG WHO=proof\nRUN useradd --uid 1000 proof\nUSER ${WHO}\n",
+    ):
+        assert _final_stage_user_problem(good) is None, good
 
 
 def _missing_citations(text: str) -> list[str]:
@@ -384,12 +522,13 @@ def _missing_citations(text: str) -> list[str]:
     function name counts, not only ``test_``-prefixed ones, so a row citing ``invariants::check_x`` is checked too
     (audit pack-argus-proof-23e481f356)."""
     cited = set(re.findall(r"`(\w+)::(\w+)`", text))
-    return [
-        f"{module}::{name}"
-        for module, name in sorted(cited)
-        if not (path := ROOT / "tests" / f"{module}.py").is_file()
-        or not re.search(rf"^(?:async )?def {name}\(", path.read_text(encoding="utf-8"), re.MULTILINE)
-    ]
+    defined: dict[str, set[str]] = {}
+    for module in {m for m, _ in cited}:
+        path = ROOT / "tests" / f"{module}.py"
+        # Any def counts, a method of a test class or an async one included (pack-argus-proof-89bd1b97d9).
+        tree = ast.parse(path.read_text(encoding="utf-8")) if path.is_file() else ast.Module(body=[], type_ignores=[])
+        defined[module] = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    return [f"{module}::{name}" for module, name in sorted(cited) if name not in defined[module]]
 
 
 def test_every_test_claude_md_cites_exists() -> None:
@@ -407,3 +546,13 @@ def test_a_citation_without_a_test_prefix_is_still_checked() -> None:
         "test_must_never::helper_y",
     ]
     assert _missing_citations("`test_must_never::_missing_citations`") == []
+
+
+def test_a_cited_method_or_async_test_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text(
+        "class TestA:\n    def test_m(self):\n        pass\n\n    async def test_n(self):\n        pass\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
+    assert _missing_citations("`test_x::test_m` `test_x::test_n` `test_x::test_gone`") == ["test_x::test_gone"]

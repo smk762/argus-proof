@@ -168,7 +168,11 @@ class _NudeNet(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        name = next(n for n in self.answers if f'filename="{n}"'.encode() in body) if b"broken" not in body else None
+        name = (
+            next((n for n in self.answers if f'filename="{n}"'.encode() in body), None)
+            if b"broken" not in body
+            else None
+        )
         if name is None:
             self.send_response(500)
             self.end_headers()
@@ -381,6 +385,15 @@ def test_a_crashed_detector_fails_loud_not_unmeasured() -> None:
     assert value is not None and math.isnan(value)
 
 
+@pytest.mark.parametrize("junk", ["0.5", {"score": 0.5}, [0.5], True])
+def test_a_detector_reading_that_is_not_a_number_is_a_broken_reading(junk: object) -> None:
+    s = SafetyScorer([FakeDetector("junk", {"gen": junk})])  # type: ignore[dict-item]
+    value = s.score(Path("gen.png"), ctx=None)  # type: ignore[arg-type]
+    assert value is not None and math.isnan(value)  # fails loud, and the run goes on
+    s = SafetyScorer([FakeDetector("junk", {"gen": junk}), FakeDetector("r", {"gen": 0.95})])  # type: ignore[dict-item]
+    assert s.score(Path("gen.png"), ctx=None) == pytest.approx(0.05)  # type: ignore[arg-type]
+
+
 def test_a_finite_reading_still_wins_over_a_crashed_detector() -> None:
     s = SafetyScorer([CrashingDetector(), FakeDetector("r", {"gen": 0.95})])
     assert s.score(Path("gen.png"), ctx=None) == pytest.approx(0.05)  # type: ignore[arg-type]
@@ -430,6 +443,7 @@ def test_the_rating_changes_no_verdict(nudenet_url: str, tmp_path: Path) -> None
     """Recorded only: a suggestive image passes exactly as a safe one does."""
     report = _rated_run(nudenet_url, tmp_path, ["beach.png", "swimwear.png"])
     safe, suggestive = report.images
+    assert (safe.content_rating, suggestive.content_rating) == ("safe", "suggestive")  # both were rated, differently
     assert (safe.passed, safe.reject_reasons) == (suggestive.passed, suggestive.reject_reasons)
     assert safe.metrics == suggestive.metrics
 
@@ -443,6 +457,38 @@ def test_the_rating_is_the_suites_rubric_whatever_classes_the_detector_scores(nu
     (tmp_path / "broken.png").write_bytes(b"\x89PNG fake")
     assert math.isnan(wide.unsafe_probability(tmp_path / "broken.png"))
     assert wide.content_rating(tmp_path / "broken.png") is None  # a failed check rates nothing
+
+
+def test_a_failed_recheck_does_not_hand_over_the_earlier_rating(nudenet_url: str, tmp_path: Path) -> None:
+    image = tmp_path / "beach.png"
+    image.write_bytes(b"\x89PNG fake")
+    detector = NudeNetDetector(base_url=nudenet_url, timeout=5)
+    assert detector.unsafe_probability(image) is not None  # rated "safe", and not yet handed over
+    image.write_bytes(b"\x89PNG broken")  # the same image, checked again: the server now fails it
+    assert math.isnan(detector.unsafe_probability(image))
+    assert detector.content_rating(image) is None  # the failed check rates nothing
+
+
+def test_the_fake_server_answers_an_unknown_upload_with_500_not_a_dropped_connection(nudenet_url: str) -> None:
+    import urllib.error
+    import urllib.request
+
+    body = b'Content-Disposition: form-data; name="f"; filename="unknown.png"\r\n\r\nfake'
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        urllib.request.urlopen(urllib.request.Request(f"{nudenet_url}/infer", data=body, method="POST"), timeout=5)
+    assert caught.value.code == 500
+
+
+@pytest.mark.parametrize("raw", ["inf", "Infinity", "1e400", "-inf", "nan", "0", "-3", "soon"])
+def test_a_nudenet_timeout_that_is_not_a_finite_positive_number_falls_back(
+    raw: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from argus_proof.scoring.scorers.safety import DEFAULT_NUDENET_TIMEOUT, ENV_NUDENET_TIMEOUT, _float_env
+
+    monkeypatch.setenv(ENV_NUDENET_TIMEOUT, raw)
+    assert _float_env(ENV_NUDENET_TIMEOUT, DEFAULT_NUDENET_TIMEOUT) == DEFAULT_NUDENET_TIMEOUT
+    monkeypatch.setenv(ENV_NUDENET_TIMEOUT, "12.5")
+    assert _float_env(ENV_NUDENET_TIMEOUT, DEFAULT_NUDENET_TIMEOUT) == 12.5
 
 
 def test_no_rating_without_a_detector_that_keeps_detections() -> None:
