@@ -56,12 +56,6 @@
    "count": 1
   },
   {
-   "rule": "data-path-join",
-   "path": "src/argus_proof/evaluate.py",
-   "text": "if candidate.suffix.lower() in IMAGE_SUFFIXES and candidate.is_file():",
-   "count": 1
-  },
-  {
    "rule": "entrypoints-on-top",
    "path": "src/argus_proof/cli.py",
    "text": "\"\"\"argus-proof CLI \u2014 ``inspect``, ``run``, ``score``, ``report``, ``serve`` and friends.",

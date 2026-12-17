@@ -139,6 +139,22 @@ def test_an_engine_failure_ends_with_an_error_frame_and_cleans_up(speech: dict) 
     assert (speech["runs"] / "speech-1" / "failed.json").is_file()
 
 
+def test_a_speech_run_id_that_already_ran_is_refused_but_a_failed_one_may_retry(speech: dict) -> None:
+    """A client-supplied run_id never generates into a finished run's dir (audit pack-argus-proof-18fd69af9d)."""
+    import httpx
+
+    speech["echo"].script["/synthesise/stream"] = [httpx.Response(500, json={"error": "boom", "request_id": "r1"})]
+    assert _frames(speech["client"], BODY)[-1]["type"] == "error"
+    assert _frames(speech["client"], BODY)[-1]["type"] == "generated"  # a failed run is retried under its id
+    manifest = (speech["runs"] / "speech-1" / MANIFEST_NAME).read_text()
+    calls = len(speech["echo"].requests)
+
+    resp = speech["client"].post("/run/stream", json=BODY)
+    assert resp.status_code == 409 and "already exists" in resp.json()["detail"]
+    assert len(speech["echo"].requests) == calls  # refused before echo is touched
+    assert (speech["runs"] / "speech-1" / MANIFEST_NAME).read_text() == manifest
+
+
 @pytest.mark.parametrize(
     "bad",
     [
