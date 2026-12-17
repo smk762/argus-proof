@@ -162,13 +162,10 @@ def test_a_better_score_never_turns_a_pass_into_anything_else(
     before = gate_image(MetricScores(**scores), config)[0]
     after = gate_image(MetricScores(**{**scores, metric: better}), config)[0]
     rank = {False: 0, None: 1, True: 2}
-    # Rounding in the weighted sum is far below any band a config sets; equal scores must give equal verdicts.
+    # Equal scores must give equal verdicts; a higher score must never give a lower rank. No boundary tie is
+    # exempted: the composite is monotone in each score (positive weights, same summation order), so the
+    # verdict at an auto_fail or auto_pass boundary cannot fall when a score rises.
     if better == scores[metric]:
         assert after == before
-    elif before is True:
-        composite = composite_score(MetricScores(**{**scores, metric: better}), config)
-        assert after is True or composite == pytest.approx(config.auto_pass)
     else:
-        assert rank[after] >= rank[before] or composite_score(MetricScores(**scores), config) == pytest.approx(
-            config.auto_fail
-        )
+        assert rank[after] >= rank[before]
