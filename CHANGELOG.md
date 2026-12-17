@@ -99,7 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   case, so the job now checks the exact ref before any step has the deploy secrets.
 - Archive: the check that a restored image lands inside its run directory now reads the path only once it is
   resolved until it stops changing, and a path that cannot be resolved, or that the OS cannot follow, is refused
-  instead of raising. The answer is the same on Python 3.11, 3.12 and 3.13 (#233).
+  instead of raising. The answer is the same on Python 3.12 and 3.13, the versions this release supports (#233).
 - Archive: a passing image whose id holds a dot and whose file has no suffix stays in `passing_images.zip` when the
   run is archived again. Its zip entry was read back as a shorter id and dropped as stale (#233).
 - Gate: an infinite score on a weighted metric no longer auto-passes or auto-fails an image. Like a NaN, it sends
