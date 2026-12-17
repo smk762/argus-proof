@@ -147,6 +147,19 @@ def test_no_face_in_the_outputs_is_none_never_zero(tmp_path: Path) -> None:
     report = LeakScorer(FakeEmbedder(TRAINING)).score(_outputs(tmp_path, ["out-a"]), training=paths, export_dir=export)
     assert report.faces == 0 and report.max_similarity is None and report.median_similarity is None
     assert "leak: no face found in the outputs" in report.not_checked
+    assert "leak: 1 output(s) had no detectable face and were not compared" in report.not_checked
+
+
+def test_an_output_with_no_detectable_face_is_counted_when_others_match(tmp_path: Path) -> None:
+    """A faceless output is not a match, and it is not silent: the report says it was not compared."""
+    export, paths = _export(tmp_path, TRAINING)
+    vectors = {**TRAINING, "out-ana": near(ANA, 0.8, output=True)}
+    report = LeakScorer(FakeEmbedder(vectors)).score(
+        _outputs(tmp_path, ["out-ana", "out-noface"]), training=paths, export_dir=export
+    )
+    assert [m.image_id for m in report.matches] == ["out-ana"]
+    assert report.faces == 1 and report.max_similarity == pytest.approx(0.8, abs=1e-6)
+    assert "leak: 1 output(s) had no detectable face and were not compared" in report.not_checked
 
 
 def test_a_degenerate_output_embedding_is_reported_not_read_as_no_face(tmp_path: Path) -> None:
