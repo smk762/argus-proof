@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   image and speech runs alike, instead of overwriting the report (and its HITL review and refinement) and mixing a new
   grid into the old run dir, or a run `GET /run/{run_id}/stream` can still re-attach to (unless it ended in
   `error`). A run whose generation failed may still be run again under its id.
+- HTTP backends: a JSON reply that is not an object (a list, string, number or null) is now a `BackendError` naming
+  the backend, not a `TypeError` later. `RemoteBackend` refuses `api_key` together with an injected `transport`
+  (`ValueError`), where the key was silently dropped.
 - Safety: a detector reading that is not a number is a broken reading (the image fails loud) instead of aborting
   the run; a NudeNet re-check that fails no longer hands over the earlier check's content rating; and a
   `PROOF_NUDENET_TIMEOUT` of `inf` or `1e400` falls back to the default instead of waiting forever.

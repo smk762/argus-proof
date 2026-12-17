@@ -65,9 +65,10 @@ class RemoteBackend:
     ``base_url`` is the service root; ``api_key`` (if given) is sent as a bearer
     token and requires ``https://`` unless the target is loopback or
     ``allow_insecure_http=True``. ``transport`` defaults to :class:`UrllibTransport`
-    and is injectable for testing. The endpoint must accept ``POST /generate`` with
-    ``{"spec": <RunSpec>}`` and return ``{"manifest": <RunManifest>, "images":
-    [{"seed", "image_id"?, "content_base64"}]}``.
+    and is injectable for testing; an injected transport carries its own headers, so
+    passing ``api_key`` with it is refused rather than dropped. The endpoint must accept
+    ``POST /generate`` with ``{"spec": <RunSpec>}`` and return ``{"manifest": <RunManifest>,
+    "images": [{"seed", "image_id"?, "content_base64"}]}``.
     """
 
     def __init__(
@@ -79,6 +80,11 @@ class RemoteBackend:
         *,
         allow_insecure_http: bool = False,
     ) -> None:
+        if transport is not None and api_key:
+            # The key would be dropped and every request go out unauthenticated, surfacing only as remote 401s.
+            raise ValueError(
+                "RemoteBackend: api_key is only applied to the default transport; set it on the injected one"
+            )
         if api_key:
             if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in api_key):
                 raise BackendError("remote backend api_key must not contain control characters")

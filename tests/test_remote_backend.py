@@ -69,6 +69,19 @@ def test_api_key_becomes_bearer_header() -> None:
     assert backend.transport.headers["Authorization"] == "Bearer secret"
 
 
+def test_an_api_key_with_an_injected_transport_is_refused_not_dropped() -> None:
+    # audit pack-argus-proof-d1cc475534: the key went only to the default transport, so requests left unauthenticated.
+    with pytest.raises(ValueError, match="api_key"):
+        RemoteBackend("http://svc.example", transport=FakeTransport(), api_key="secret")
+
+
+@pytest.mark.parametrize("url", ["http://svc.example", "https://svc.example", "ftp://svc.example"])
+def test_an_injected_transport_with_an_api_key_is_refused_before_the_url_rules(url: str) -> None:
+    # The key never reaches an injected transport, so its URL is not the default transport's to judge.
+    with pytest.raises(ValueError, match="api_key is only applied to the default transport"):
+        RemoteBackend(url, transport=FakeTransport(), api_key="secret")
+
+
 def test_api_key_refuses_plaintext_http_for_non_loopback() -> None:
     with pytest.raises(BackendError, match="plaintext HTTP") as exc_info:
         RemoteBackend("http://svc.example", api_key="secret")
