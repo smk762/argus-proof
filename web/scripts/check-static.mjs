@@ -1,17 +1,21 @@
 // Post-build check for the hosted demo (`make pages`): the export is pure static files, and it publishes nothing it
 // must not.
 //
-//   - every page carries the hash-based CSP <meta> (a real <meta> in its <head>, with a hashed script-src), and
-//     _headers is there for the host
+//   - every page (.html in any case) carries the hash-based CSP <meta> (a real <meta> in its <head>, with a hashed
+//     script-src, a default-src of only 'self' / 'none', and no fetch directive open to any host or scheme), and
+//     _headers is there for the host. Script bodies aren't parsed for fetch()/import(): the CSP's connect-src (or
+//     default-src) is what keeps them on this origin, so the check holds the CSP to that
 //   - no page or SVG file loads anything from another origin: no src, href (but a link's), srcset, poster, data or background
-//     attribute on any tag (SVG's <image>/<use>, <input type=image> and <frame> included) to anywhere else, no
-//     <meta http-equiv=refresh> to one, no <base>, and no CSS url(), @import or absolute URL string (image-set(),
-//     src()) to one, in a stylesheet, a <style> block or a style attribute, nor in an <iframe
-//     srcdoc> document
+//     attribute on any tag (SVG's <image>/<use>, <input type=image> and <frame> included) to anywhere else, no form
+//     action or formaction that submits to one, no <meta http-equiv=refresh> to one, no <base>, and no CSS url(),
+//     @import or absolute URL string (image-set(), src()) to one, CSS escapes and comments read as the browser reads
+//     them, in a stylesheet, a <style> block or a style attribute, nor in an <iframe srcdoc> document
 //   - the tape is in the export, every image it lists is there, and there is no image under tape/ it doesn't list
+//   - every tape image is a WebP by its bytes (RIFF....WEBP), not only its name, and carries no EXIF or XMP chunk (the
+//     text scan skips images, so metadata is refused here rather than read)
 //   - the tape carries no never-run metric (preference) and no path from the recording host or container
 //   - no home or server path, private address or email address in any text file of the export: every file that isn't
-//     a known binary format (images, fonts, media) or carries a NUL byte, whatever its extension
+//     a known binary format (images, fonts, media) by its extension, whatever else it is, NUL bytes included
 //   - the whole export stays small (Cloudflare Pages caps a file at 25 MiB; this site aims under 40 MB in all)
 //
 //   node scripts/check-static.mjs [outDir]   (run by `npm run build`)
@@ -40,11 +44,23 @@ const list = (dir) => {
 const TAG_BODY = String.raw`((?:[^>"']|"[^"]*"|'[^']*'|"(?![^"]*")|'(?![^']*'))*)`;
 const ANY_TAG = new RegExp(String.raw`<([a-z][\w-]*)\b` + TAG_BODY + ">", "gi");
 const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi;
+// One CSS escape: a backslash and 1-6 hex digits with one optional whitespace after them, or a backslash and any other
+// character. A string or url() may hold them, and the browser decodes them before it fetches.
+const CSS_ESCAPE = String.raw`\\(?:[\da-f]{1,6}[ \t\n\r\f]?|[\s\S])`;
+// A string ends at its quote; a raw newline ends it too, as a bad string the browser drops.
+const DQ = String.raw`"((?:[^"\\\n\r\f]|${CSS_ESCAPE})*)"`;
+const SQ = String.raw`'((?:[^'\\\n\r\f]|${CSS_ESCAPE})*)'`;
 // CSS that fetches: url(...) and @import "..." / @import url(...), whatever the quoting.
-const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
+const CSS_URL = new RegExp(
+  String.raw`url\(\s*(?:${DQ}|${SQ}|((?:[^)\s"'\\]|${CSS_ESCAPE})*))\s*\)|@import\s*(?:${DQ}|${SQ})`,
+  "gi",
+);
 // Any CSS string that is an absolute or protocol-relative URL: image-set("…" 1x), src("…") and any other function
 // that fetches a bare string (audit pack-argus-proof-67dc9c8267). A relative one stays on the page's origin.
-const CSS_STRING = /"([^"]*)"|'([^']*)'/g;
+const CSS_STRING = new RegExp(`${DQ}|${SQ}`, "g");
+// What the CSS reader walks: a string (kept as it is), a comment (dropped, so a quote inside one can't pair with a real
+// string's), or an escape outside a string (an escaped letter in `\75rl(` or `@\69mport` still names the function).
+const CSS_TOKEN = new RegExp(String.raw`"(?:[^"\\\n\r\f]|${CSS_ESCAPE})*"?|'(?:[^'\\\n\r\f]|${CSS_ESCAPE})*'?|/\*[\s\S]*?(?:\*/|$)|${CSS_ESCAPE}`, "gi");
 const ABSOLUTE_URL = /^\s*(?:[a-z][a-z\d+.-]*:|[\\/]{2})/i;
 // One attribute, double-quoted, single-quoted or unquoted.
 const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
@@ -55,8 +71,10 @@ const OWN_ORIGIN = "https://proof.dragonhound.dev/";
 const BASE = "https://page.invalid/";
 // Schemes that load nothing from a network origin.
 const LOCAL_SCHEME = new Set(["data:", "blob:", "about:"]);
-// Attributes that fetch, on any tag. href is one too, except on the tags where it is a link to follow.
-const URL_ATTRS = ["src", "poster", "background"];
+// Attributes that fetch, on any tag. href is one too, except on the tags where it is a link to follow. A form's action
+// and a button's formaction send what a visitor typed there, which is as much a cross-origin request
+// (audit pack-argus-proof-ecba4a7e8b).
+const URL_ATTRS = ["src", "poster", "background", "action", "formaction"];
 const SRCSET_ATTRS = ["srcset", "imagesrcset"];
 const LINK_TAGS = new Set(["a", "area"]);
 // A recording-container root wherever a path starts: after a quote, a backtick, whitespace, "=", "(", ":" or at the
@@ -64,7 +82,7 @@ const LINK_TAGS = new Set(["a", "area"]);
 // "-" or "~", so a URL path such as https://host/data/x isn't one.
 const CONTAINER_PATH = /(?<![\w.~-])\/(?:data|models|srv|mnt)\//m;
 // Formats that are binary, so the text scan skips them. Every other file is scanned, whatever its extension (or none:
-// _headers, _redirects), unless it holds a NUL byte (audit pack-argus-proof-643261822c).
+// _headers, _redirects) or bytes (audit pack-argus-proof-643261822c, -35e9dcc052).
 const BINARY_FILE = /\.(?:webp|png|jpe?g|gif|ico|avif|bmp|woff2?|ttf|otf|eot|mp3|mp4|webm|ogg|wav|wasm|pdf|zip|gz|br)$/i;
 
 /** @param {string} attrs the text between a tag's name and its `>` @returns {Map<string, string>} */
@@ -114,6 +132,26 @@ export function isForeign(url) {
   return !LOCAL_SCHEME.has(resolved.protocol) && resolved.origin !== new URL(BASE).origin;
 }
 
+/** *value* with its CSS escapes decoded as the browser does (audit pack-argus-proof-0faf919fad, -f854abbe1e). */
+export function decodeCssEscapes(value) {
+  return value.replace(/\\(?:([\da-f]{1,6})[ \t\n\r\f]?|([\s\S]))/gi, (_, hex, char) => {
+    if (hex === undefined) return char === "\n" ? "" : char; // an escaped newline continues a string
+    const code = parseInt(hex, 16);
+    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\ufffd" : String.fromCodePoint(code);
+  });
+}
+
+/** *css* with its comments dropped and every escape outside a string that spells a name character decoded. */
+const readableCss = (css) =>
+  css.replace(CSS_TOKEN, (token) => {
+    if (token.startsWith("/*")) return " ";
+    if (token.startsWith("\\")) {
+      const char = decodeCssEscapes(token);
+      return /^[\w-]$|^[^\x00-\x7f]$/u.test(char) ? char : token;
+    }
+    return token;
+  });
+
 /** The URL a `<meta http-equiv=refresh>` content sends the page to, or "" if none. */
 const refreshUrl = (content) => /^\s*[\d.]*\s*[;,]?\s*(?:url\s*=\s*)?["']?([^"']*)/i.exec(content)?.[1] ?? "";
 
@@ -124,12 +162,13 @@ const refreshUrl = (content) => /^\s*[\d.]*\s*[;,]?\s*(?:url\s*=\s*)?["']?([^"']
  */
 export function foreignCss(css) {
   const hits = [];
-  for (const m of css.matchAll(CSS_URL)) {
-    const url = m.slice(1).find((v) => v !== undefined) ?? "";
+  const readable = readableCss(css);
+  for (const m of readable.matchAll(CSS_URL)) {
+    const url = decodeCssEscapes(m.slice(1).find((v) => v !== undefined) ?? "");
     if (isForeign(url)) hits.push(m[0]);
   }
-  for (const m of css.matchAll(CSS_STRING)) {
-    const value = m[1] ?? m[2];
+  for (const m of readable.matchAll(CSS_STRING)) {
+    const value = decodeCssEscapes(m[1] ?? m[2]);
     if (ABSOLUTE_URL.test(value) && isForeign(value) && !hits.some((hit) => hit.includes(m[0]))) hits.push(m[0]);
   }
   return hits;
@@ -171,7 +210,11 @@ export function foreignLoads(html) {
     if (!LINK_TAGS.has(name)) {
       const rel = (attrs.get("rel") ?? "").toLowerCase().split(/\s+/);
       const href = attrs.get("href");
-      const ownCanonical = name === "link" && rel.includes("canonical") && href?.startsWith(OWN_ORIGIN);
+      // Only a link that is a canonical and nothing else: rel="canonical stylesheet" fetches the href
+      // (audit pack-argus-proof-8b90fd89a3).
+      const ownCanonical =
+        name === "link" && rel.filter(Boolean).every((token) => token === "canonical") && rel.includes("canonical") &&
+        href?.startsWith(OWN_ORIGIN);
       if (!ownCanonical) urls.push(href);
       urls.push(attrs.get("xlink:href"));
     }
@@ -180,9 +223,28 @@ export function foreignLoads(html) {
   return hits;
 }
 
+// Sources that let a directive fetch from any host: `*`, a wildcard host, or a bare network scheme.
+const OPEN_SOURCE = /^(?:\*|(?:[a-z][a-z\d+.-]*:\/\/)?\*\..*|(?:https?|wss?|ftp):)$/i;
+// Directives whose sources may only be the page's own origin (and local data for images): default-src is what every
+// unset fetch directive falls back to, connect-src is what a script's fetch()/XHR/WebSocket is held to, and img-src
+// covers new Image().src (audit pack-argus-proof-65afffbd62).
+const SELF_ONLY = { "default-src": ["'self'", "'none'"], "connect-src": ["'self'", "'none'"], "img-src": ["'self'", "'none'", "data:", "blob:"] };
+
+/** Whether a CSP's *directives* keep every fetch on this origin (bar the named hosts script-src lists). */
+function restrictive(directives) {
+  for (const [name, allowed] of Object.entries(SELF_ONLY)) {
+    const sources = directives.get(name);
+    if (sources && !sources.every((src) => allowed.includes(src.toLowerCase()))) return false;
+  }
+  for (const [name, sources] of directives)
+    if (name.endsWith("-src") && sources.some((src) => OPEN_SOURCE.test(src))) return false;
+  return true;
+}
+
 /**
  * Whether *html* carries the hash-based CSP: a `<meta http-equiv="Content-Security-Policy">` (any case or quoting) in
- * its `<head>`, not in a comment, whose content has a `default-src` and a `script-src` with a sha256 hash source. A
+ * its `<head>`, not in a comment, whose content has a `default-src` of only 'self' / 'none', a `script-src` with a sha256
+ * hash source, a connect-src and img-src (where set) on this origin only, and no fetch directive open to any host. A
  * substring match passed the text anywhere, and missed a single-quoted or unquoted spelling
  * (audit pack-argus-proof-9761bc9af7).
  *
@@ -201,7 +263,11 @@ export function hasCspMeta(html) {
         .filter(([name]) => name)
         .map(([name, ...sources]) => [name.toLowerCase(), sources]),
     );
-    if (directives.has("default-src") && (directives.get("script-src") ?? []).some((src) => src.startsWith("'sha256-")))
+    if (
+      directives.has("default-src") &&
+      (directives.get("script-src") ?? []).some((src) => src.startsWith("'sha256-")) &&
+      restrictive(directives)
+    )
       return true;
   }
   return false;
@@ -222,6 +288,26 @@ export function textProblems(file, text, denylist) {
 }
 
 /**
+ * Why *bytes*, a tape image, is not a plain WebP: its name or its RIFF....WEBP header says otherwise, or it carries an
+ * EXIF or XMP chunk, metadata the text scan never reads (audit pack-argus-proof-86f5da62c7).
+ *
+ * @param {string} rel @param {Buffer} bytes @returns {string[]}
+ */
+export function webpProblems(rel, bytes) {
+  const isWebp =
+    rel.toLowerCase().endsWith(".webp") &&
+    bytes.length >= 12 &&
+    bytes.toString("latin1", 0, 4) === "RIFF" &&
+    bytes.toString("latin1", 8, 12) === "WEBP";
+  if (!isWebp) return [`${rel} is not WebP`];
+  for (let at = 12; at + 8 <= bytes.length; at += 8 + bytes.readUInt32LE(at + 4) + (bytes.readUInt32LE(at + 4) & 1)) {
+    const chunk = bytes.toString("latin1", at, at + 4);
+    if (chunk === "EXIF" || chunk === "XMP ") return [`${rel} carries ${chunk.trim()} metadata`];
+  }
+  return [];
+}
+
+/**
  * Every check above over the export in *out*.
  *
  * @param {string} out @param {string[]} denylist @returns {{problems: string[], files: string[], total: number}}
@@ -231,18 +317,18 @@ export function checkExport(out, denylist) {
   const files = list(out);
   for (const file of files.filter((f) => /\.(?:html|svg)$/i.test(f))) {
     const markup = readFileSync(file, "utf8");
-    if (file.endsWith(".html") && !hasCspMeta(markup))
+    if (/\.html$/i.test(file) && !hasCspMeta(markup))
       problems.push(`${file} has no CSP <meta>`);
     // An SVG file fetches through <image>/<use> and its CSS as a page does.
     for (const tag of foreignLoads(markup)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
   }
-  for (const file of files.filter((f) => f.endsWith(".css")))
+  for (const file of files.filter((f) => /\.css$/i.test(f)))
     for (const url of foreignCss(readFileSync(file, "utf8")))
       problems.push(`${file} loads from another origin: ${url.slice(0, 120)}`);
-  for (const file of files.filter((f) => !BINARY_FILE.test(f))) {
-    const bytes = readFileSync(file);
-    if (!bytes.includes(0)) problems.push(...textProblems(file, bytes.toString("utf8"), denylist));
-  }
+  // Every file not binary by its extension, NUL bytes or not: a NUL byte must not hide a page or payload from the scan
+  // (audit pack-argus-proof-35e9dcc052).
+  for (const file of files.filter((f) => !BINARY_FILE.test(f)))
+    problems.push(...textProblems(file, readFileSync(file).toString("utf8"), denylist));
   if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
 
   const root = join(out, "tape");
@@ -274,7 +360,7 @@ export function checkExport(out, denylist) {
     for (const path of list(root)) {
       const rel = relative(root, path);
       if (!listed.has(rel)) problems.push(`tape/${rel} is on disk but the tape doesn't list it`);
-      else if (rel !== "tape.json" && !rel.endsWith(".webp")) problems.push(`tape/${rel} is not WebP`);
+      else if (rel !== "tape.json") problems.push(...webpProblems(`tape/${rel}`, readFileSync(path)));
     }
   }
 

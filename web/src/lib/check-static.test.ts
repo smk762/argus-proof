@@ -70,7 +70,8 @@ describe("check-static", () => {
     ["a newline inside the slashes", '<img src="/\n/cdn.example/a.webp">'],
     ["two backslashes", '<link rel="stylesheet" href="\\\\cdn.example/a.css">'],
     ["slashes spelled as character references", '<img src="&#47;&#x2F;cdn.example/a.webp">'],
-    ["a style backslash URL", '<div style="background:url(/\\cdn.example/a.webp)"></div>'],
+    // CSS reads "\c" as a hex escape (U+00CD), so the backslash the URL parser turns into "/" is an escaped one
+    ["a style backslash URL", '<div style="background:url(/\\\\cdn.example/a.webp)"></div>'],
     // more tags that load or redirect (audit pack-argus-proof-ca9e95b3e8)
     ["an SVG <use> xlink:href", '<svg><use xlink:href="//cdn.example/s.svg#i"/></svg>'],
     ["a same-origin <base>, which still moves every relative URL", '<base href="/elsewhere/">'],
@@ -235,8 +236,143 @@ describe("check-static", () => {
     expect(output).toContain(name);
   });
 
-  it("skips a file with a NUL byte as binary", () => {
-    expect(check("", { "blob.bin": Buffer.from("\0/home/someone/x") })).toMatchObject({ ok: true });
+  it.each([
+    ["a page", "other.html"],
+    ["a JS chunk", "_next/static/chunks/a.js"],
+    ["an RSC payload", "index.txt"],
+    ["a file with no known extension", "blob.bin"],
+  ])("scans %s that carries a NUL byte", (_, name) => {
+    // audit pack-argus-proof-35e9dcc052: one NUL byte took a text file out of the scan.
+    const { ok, output } = check("", { [name]: Buffer.from(`<p>\0</p>/home/someone/x`) });
+    expect(ok).toBe(false);
+    expect(output).toContain(`${name}:1: home directory path`);
+  });
+
+  it("passes a NUL byte in a file with nothing private in it", () => {
+    expect(check("", { "blob.bin": Buffer.from("\0\x01plain") })).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    // audit pack-argus-proof-0faf919fad, pack-argus-proof-f854abbe1e: the browser decodes CSS escapes before it fetches
+    ["a hex escape in a quoted url()", String.raw`a{background:url("\68ttps://cdn.example/a.webp")}`],
+    ["a hex escape in an unquoted url()", String.raw`a{background:url(\68ttps://cdn.example/a.webp)}`],
+    ["escaped slashes with the escape's space", String.raw`a{background:url(\2f\2f cdn.example/a.webp)}`],
+    ["a hex escape in an @import", String.raw`@import "\68ttps://cdn.example/a.css";`],
+    ["an escaped character in an @import", String.raw`@import '\h\t\t\p\s://cdn.example/a.css';`],
+    ["an escape in an image-set() string", String.raw`a{background-image:image-set("\68ttps://cdn.example/a.webp" 1x)}`],
+    ["an escaped url function name", String.raw`a{background:\75rl(https://cdn.example/a.webp)}`],
+    ["an escaped @import", String.raw`@\69mport "https://cdn.example/a.css";`],
+    ["a quote in a comment that hides a string", `/*'*/a{background-image:image-set("https://cdn.example/a.webp" 1x)}/*'*/`],
+    ["a quote a newline ends", `a{content:'x\n}b{background-image:image-set("https://cdn.example/a.webp" 1x)}c{content:'}`],
+  ])("refuses a stylesheet that loads from another origin through %s", (_, css) => {
+    const { ok, output } = check("", { "_next/static/css/app.css": css });
+    expect(ok).toBe(false);
+    expect(output).toContain("app.css loads from another origin");
+  });
+
+  it("refuses a CSS escape in a style attribute and a <style> block", () => {
+    expect(check(String.raw`<div style="background:url(\68ttps://cdn.example/a.webp)"></div>`)).toMatchObject({ ok: false });
+    expect(check(String.raw`<style>@import "\2f\2f cdn.example/a.css";</style>`)).toMatchObject({ ok: false });
+  });
+
+  it("passes CSS escapes that stay on this origin", () => {
+    const css = String.raw`a::before{content:"\2192  \""}b{background:url(\2f a.webp)}c{background:url("/x\.webp")}`;
+    expect(check("", { "a.css": css })).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    // audit pack-argus-proof-4d6312e4c5: the extension's case doesn't change what the host serves
+    ["a .HTML page with no CSP", "OTHER.HTML", "<html><head></head><body></body></html>", "OTHER.HTML has no CSP <meta>"],
+    ["a .CSS stylesheet", "APP.CSS", "a{background:url(https://cdn.example/a.webp)}", "APP.CSS loads from another origin"],
+  ])("checks %s, whatever the extension's case", (_, name, text, message) => {
+    const { ok, output } = check("", { [name]: text });
+    expect(ok).toBe(false);
+    expect(output).toContain(message);
+  });
+
+  it.each([
+    // audit pack-argus-proof-ecba4a7e8b: a submitted form sends what a visitor typed to its target
+    ["a form action", '<form action="https://cdn.example/collect"><input name="q"></form>'],
+    ["a button formaction", '<form><button formaction="//cdn.example/collect">go</button></form>'],
+    ["an input formaction", '<form><input type="submit" formaction="https://cdn.example/collect"></form>'],
+  ])("refuses %s to another origin", (_, tag) => {
+    const { ok, output } = check(tag);
+    expect(ok).toBe(false);
+    expect(output).toContain("loads from another origin");
+  });
+
+  it("passes a form that submits to its own origin", () => {
+    expect(check('<form action="/search"><button formaction="?q=1">go</button></form>')).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    // audit pack-argus-proof-8b90fd89a3: a link that is canonical and something that loads still fetches its href
+    ["stylesheet", '<link rel="canonical stylesheet" href="https://proof.dragonhound.dev/a.css"/>'],
+    ["icon", '<link rel="icon canonical" href="https://proof.dragonhound.dev/a.ico"/>'],
+    ["preload", '<link href="https://proof.dragonhound.dev/a.webp" rel="canonical preload" as="image"/>'],
+  ])("refuses this site's origin on a canonical link that is also a %s", (_, tag) => {
+    const { ok, output } = check(tag);
+    expect(ok).toBe(false);
+    expect(output).toContain("loads from another origin");
+  });
+
+  it.each([
+    // audit pack-argus-proof-65afffbd62: a CSP that lets the page (or its scripts) fetch from anywhere is no CSP
+    ["a default-src of any host", "default-src *; script-src 'self' 'sha256-AAAA'"],
+    ["a default-src of any https host", "default-src https:; script-src 'self' 'sha256-AAAA'"],
+    ["a default-src naming another origin", "default-src 'self' https://cdn.example; script-src 'sha256-AAAA'"],
+    ["a connect-src open to any host", "default-src 'self'; connect-src *; script-src 'self' 'sha256-AAAA'"],
+    ["a connect-src naming another origin", "default-src 'self'; connect-src https://cdn.example; script-src 'sha256-AAAA'"],
+    ["an img-src open to https", "default-src 'self'; img-src 'self' https:; script-src 'self' 'sha256-AAAA'"],
+    ["a script-src open to a wildcard host", "default-src 'self'; script-src 'sha256-AAAA' https://*.example"],
+    ["a font-src open to any host", "default-src 'self'; font-src *; script-src 'sha256-AAAA'"],
+  ])("refuses a page whose CSP has %s", (_, policy) => {
+    const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head></html>`;
+    const { ok, output } = check("", { "other.html": page });
+    expect(ok).toBe(false);
+    expect(output).toContain("other.html has no CSP <meta>");
+  });
+
+  it("passes the policy scripts/csp.mjs writes", async () => {
+    const { policy } = await import("../../scripts/csp.mjs");
+    const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy(["'sha256-AAAA'"])}"/></head></html>`;
+    expect(check("", { "other.html": page })).toMatchObject({ ok: true });
+  });
+
+  describe("tape images", () => {
+    // audit pack-argus-proof-86f5da62c7: a tape image is a WebP by its bytes, and carries no metadata the scan can't read
+    const chunk = (type: string, body: Buffer) => {
+      const size = Buffer.alloc(4);
+      size.writeUInt32LE(body.length);
+      return Buffer.concat([Buffer.from(type, "latin1"), size, body, Buffer.alloc(body.length & 1)]);
+    };
+    const webp = (...chunks: Buffer[]) => {
+      const body = Buffer.concat([Buffer.from("WEBP", "latin1"), ...chunks]);
+      const size = Buffer.alloc(4);
+      size.writeUInt32LE(body.length);
+      return Buffer.concat([Buffer.from("RIFF", "latin1"), size, body]);
+    };
+    const vp8 = chunk("VP8 ", Buffer.alloc(10));
+    const withTile = (bytes: Buffer) =>
+      check("", {
+        "tape/tape.json": JSON.stringify({ variants: [], refs: [], train: [{ tile: "train/a.webp" }], token_probe: [] }),
+        "tape/train/a.webp": bytes,
+      });
+
+    it("passes a listed tile that is a plain WebP", () => {
+      expect(withTile(webp(vp8))).toMatchObject({ ok: true });
+    });
+
+    it.each([
+      ["a PNG named .webp", Buffer.from("\x89PNG\r\n\x1a\n0000", "latin1"), "tape/train/a.webp is not WebP"],
+      ["a RIFF that isn't WebP", Buffer.from("RIFF\x04\0\0\0WAVE", "latin1"), "tape/train/a.webp is not WebP"],
+      ["a WebP with EXIF", webp(vp8, chunk("EXIF", Buffer.from("/home/someone"))), "carries EXIF metadata"],
+      ["a WebP with XMP", webp(chunk("XMP ", Buffer.from("<x/>")), vp8), "carries XMP metadata"],
+    ])("refuses %s", (_, bytes, message) => {
+      const { ok, output } = withTile(bytes);
+      expect(ok).toBe(false);
+      expect(output).toContain(message);
+    });
   });
 
   it("finishes on an unterminated tag full of quotes", { timeout: 30_000 }, () => {

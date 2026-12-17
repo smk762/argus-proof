@@ -64,12 +64,12 @@ def test_health_is_the_suite_service_health(client: TestClient, read_only_client
     health = ServiceHealth.model_validate(resp.json())
     assert (health.service, health.version, health.status) == ("argus-proof", __version__, "ok")
     assert health.wire == {"proof_version": PROOF_VERSION}
-    assert health.capabilities == ("report_manifest", "score") and health.read_only is False
+    assert health.capabilities == ("report_manifest", "run_reattach", "score") and health.read_only is False
     assert health.checks == {} and health.started_at is not None
     # the shallow probe a sibling or a container healthcheck uses
     assert client.get("/health?checks=0").json()["status"] == "ok"
     replay = ServiceHealth.model_validate(read_only_client.get("/health").json())
-    assert replay.read_only is True and replay.capabilities == ("report_manifest",)
+    assert replay.read_only is True and replay.capabilities == ("report_manifest", "run_reattach")
 
 
 def test_health_names_the_peer_and_build_it_was_told(monkeypatch, tmp_path) -> None:  # noqa: ANN001
@@ -704,6 +704,31 @@ def test_run_stream_refuses_a_run_id_whose_run_dir_finished_without_a_report(
     )
     assert resp.status_code == 409
     assert backend.generated == []
+
+
+def test_run_stream_refuses_a_run_id_that_is_still_reattachable(suite_client, monkeypatch) -> None:  # noqa: ANN001
+    """A run whose log ``GET /run/{id}/stream`` still serves is refused while it is open (its worker releases the
+    claim just before it closes the log) and once it ended other than in ``error``; a run that ended in ``error``
+    may be run again under its id, replacing its log."""
+    backend = _fake_backend(monkeypatch)
+    logs = suite_client.app.state.run_logs
+    run = {"lora": "l.safetensors", "base_checkpoint": "c.safetensors", "prompt": "hi", "seeds": [1]}
+
+    live = logs.open("live-1")
+    live.publish({"run_id": "live-1", "type": "start", "total": 1})
+    resp = suite_client.post("/run/stream", json={**run, "run_id": "live-1"})
+    assert resp.status_code == 409 and "already exists" in resp.json()["detail"]
+    assert logs.get("live-1") is live  # its watchers keep their log
+    live.publish({"run_id": "live-1", "type": "complete"})
+    live.close()
+    assert suite_client.post("/run/stream", json={**run, "run_id": "live-1"}).status_code == 409
+    assert backend.generated == []
+
+    failed = logs.open("failed-1")
+    failed.publish({"run_id": "failed-1", "type": "error", "message": "boom"})
+    failed.close()
+    assert _stream_frames(suite_client, {**run, "run_id": "failed-1"})[-1]["type"] == "complete"
+    assert logs.get("failed-1") is not failed
 
 
 def test_run_stream_without_prompt_or_export_400(suite_client: TestClient) -> None:

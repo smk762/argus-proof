@@ -7,6 +7,7 @@ Routes:
     GET  /models                          -> {checkpoints: [...], loras: [...]}  (engine-loadable names)
     GET  /scorers                         -> {scorers: [{metric, name, available}]}  (installed-scorer probe)
     POST /run/stream                      -> NDJSON: generate a seed-set, score it, store the report
+    GET  /run/{run_id}/stream             -> NDJSON: re-attach to a run (its frames so far, then live ones)
     POST /score                           -> ScoreResult (multipart images scored vs an export's references; not stored)
     GET  /reports                         -> {reports: [ReportSummary, ...]}  (run browser)
     GET  /report/{run_id}                 -> EvalReport
@@ -25,6 +26,10 @@ Reports are served from a directory of ``<run_id>.json`` files
 ``$ARGUS_PROOF_RUNS_DIR`` (default ``runs/``). Images are addressed by
 ``(run_id, image_id)`` — both validated against a strict charset — so no
 client-supplied filesystem path is ever resolved (no traversal surface).
+
+A run started by ``POST /run/stream`` runs in its own thread and outlives the request: a client that disconnects
+stops watching, not the run. ``GET /run/{run_id}/stream`` re-attaches, replaying the run's frames from the first
+(see :mod:`argus_proof.server.runlog`), and works for any number of watchers at once.
 
 Set ``$ARGUS_PROOF_READ_ONLY`` (or ``create_app(read_only=True)``) for
 replay/demo mode (issue #45): stored reports keep serving, but every mutating
@@ -60,7 +65,6 @@ try:
     from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import FileResponse, StreamingResponse
-    from starlette.background import BackgroundTask
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-proof[server]") from exc
 
@@ -95,6 +99,7 @@ from argus_proof.models import (
 )
 from argus_proof.refinement import RefinementRequest, refined_ranking
 from argus_proof.reports import HitlRequest, ReportStore, ReportSummary, summarise_report
+from argus_proof.server.runlog import RunLogs
 
 logger = structlog.get_logger()
 
@@ -127,6 +132,10 @@ ENV_CORS_ORIGINS = "PROOF_CORS_ORIGINS"
 ENV_TRUSTED_HOSTS = "PROOF_TRUSTED_HOSTS"
 # Browser origins a bare --cors allows: the argus-studio dev frontend.
 _LOCALHOST_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+# How long shutdown waits for /run/stream runs still going (a client that left doesn't hold the request open, so
+# nothing else would), in seconds. Runs past it are cut off: a hung engine can't hold the process open forever.
+RUN_DRAIN_TIMEOUT_S = 300.0
 
 # The body a /purge request must carry (same as argus-darkroom's).
 _PURGE_CONFIRM = {"confirm": "purge"}
@@ -165,11 +174,15 @@ SERVICE_NAME = "argus-proof"
 # Optional routes a client can't infer from ``version`` alone, advertised on
 # ``GET /health`` so a consumer (argus-studio) can tell an older proof that
 # lacks a route from a run that lacks the data. Append-only.
-CAPABILITIES = ("report_manifest",)
+CAPABILITIES = ("report_manifest", "run_reattach")
 # Advertised on top of CAPABILITIES only when devmode registers /purge.
 DEVMODE_CAPABILITIES = ("purge",)
 # Advertised on top of CAPABILITIES only when the host isn't read-only (which refuses POST /score).
 WRITE_CAPABILITIES = ("score",)
+
+# The response header that names the run a /run/stream response follows, so a client knows the id to re-attach to
+# (GET /run/{run_id}/stream) before the run's first frame arrives.
+RUN_ID_HEADER = "X-Run-Id"
 
 # The message a refused write carries in read-only mode.
 _READ_ONLY_REFUSAL = "argus-proof is in read-only (replay) mode; writes and live evaluation are disabled"
@@ -331,6 +344,18 @@ def create_app(
     read_only = env_flag(ENV_READ_ONLY) if read_only is None else read_only
     devmode = env_flag(ENV_DEVMODE) if devmode is None else devmode
 
+    # The worker threads of /run/stream runs still going; shutdown waits for them (see _drain_runs).
+    run_threads: set[threading.Thread] = set()
+
+    def _drain_runs(timeout: float) -> None:
+        """Wait up to *timeout* seconds in all for the runs still going to end and store their reports."""
+        deadline = time.monotonic() + timeout
+        for thread in list(run_threads):
+            thread.join(max(0.0, deadline - time.monotonic()))
+        left = sorted(thread.name for thread in list(run_threads) if thread.is_alive())
+        if left:
+            logger.warning("shutdown.runs_cut_off", runs=left, timeout_s=timeout)
+
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         # With ARGUS_GPU_BROKER_URL set, proof is argus-iris's tenant from startup, not from its first lease, and
@@ -340,7 +365,12 @@ def create_app(
             yield
             return
         async with aregistered(gpu.default_coordinator()):
-            yield
+            try:
+                yield
+            finally:
+                # Runs whose clients left hold no request open, so the server would stop under them: let them finish
+                # (and give back their GPU leases) before signing off the broker.
+                await asyncio.to_thread(_drain_runs, RUN_DRAIN_TIMEOUT_S)
 
     app = FastAPI(
         title="Argus Proof",
@@ -392,6 +422,7 @@ def create_app(
             allow_credentials=not wildcard,
             allow_methods=["*"],
             allow_headers=["*"],
+            expose_headers=[RUN_ID_HEADER],
         )
 
     store = ReportStore(reports_dir)
@@ -401,6 +432,9 @@ def create_app(
     # streams can't write into the same run dir.
     active_runs: set[str] = set()
     active_lock = threading.Lock()
+    # Each run's frames, so a client can re-attach to it (GET /run/{run_id}/stream).
+    run_logs = RunLogs()
+    app.state.run_logs = run_logs
 
     def _claim_run(run_id: str) -> None:
         with active_lock:
@@ -415,9 +449,15 @@ def create_app(
     def _claim_new_run(run_id: str, run_dir: Path) -> None:
         """Claim *run_id* for a new run: ``409`` if it is generating, or if it already holds a stored report or a
         finished generation (a ``manifest.json`` in its run dir), which a new run would overwrite and mix into. A
-        failed run (its manifest replaced by ``failed.json``) may be run again under the same id."""
+        failed run (its manifest replaced by ``failed.json``) may be run again under the same id.
+
+        A run still re-attachable by ``GET /run/{run_id}/stream`` is refused too unless it ended in ``error``: its
+        worker releases the claim just before it closes the log, and a new run would replace that log under its
+        watchers."""
         _claim_run(run_id)
-        if store.has(run_id) or (run_dir / MANIFEST_NAME).is_file():
+        log = run_logs.get(run_id)
+        reattachable = log is not None and not (log.finished and (log.last or {}).get("type") == "error")
+        if reattachable or store.has(run_id) or (run_dir / MANIFEST_NAME).is_file():
             _release_run(run_id)
             raise HTTPException(
                 status_code=409, detail=f"run {run_id!r} already exists: choose another run_id, or purge it first"
@@ -555,22 +595,27 @@ def create_app(
             rows.append({"metric": prov.metric, "name": prov.name, "available": scorer.is_available()})
         return {"scorers": rows}
 
+    async def _ndjson(frames: AsyncIterator[dict]) -> AsyncIterator[str]:
+        async for frame in frames:
+            yield json.dumps(frame) + "\n"
+
+    def _watch(run_id: str, frames: AsyncIterator[dict]) -> StreamingResponse:
+        return StreamingResponse(_ndjson(frames), media_type="application/x-ndjson", headers={RUN_ID_HEADER: run_id})
+
     def _stream_run(run_id: str, body: Callable[[Callable[[dict], None], Callable], None]) -> StreamingResponse:
-        """Run *body* in a worker thread and stream the frames it emits as NDJSON, ending with an ``error`` frame
+        """Start *body* in a worker thread and stream the frames it emits as NDJSON, ending with an ``error`` frame
         if it raises. *body* gets ``emit(frame)`` and ``on_progress(event)`` (a backend's progress sink). The run
-        must already be claimed (:func:`_claim_run`); exactly one side releases it."""
+        must already be claimed (:func:`_claim_run`); the worker releases it.
+
+        The frames go to the run's log and this response is only its first watcher: a client that disconnects stops
+        watching, and the run goes on to store its report. ``GET /run/{run_id}/stream`` re-attaches.
+        """
         from argus_proof.evaluate import EvaluateError
 
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[dict | None] = asyncio.Queue()
-        # Exactly one side releases the claim: work() once the body has started,
-        # else the response's background task (the body never ran). A release
-        # that isn't tied to this claim could free a later claim on the same id
-        # (a purge, or a new stream) or free this one while work() still runs.
-        started = False
+        log = run_logs.open(run_id)
 
-        def emit(frame: dict | None) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, frame)
+        def error_frame(message: str) -> dict:
+            return ProgressEvent(run_id=run_id, type="error", message=message).model_dump(exclude_none=True)
 
         def work() -> None:
             errored = False  # the backend already streamed an error frame
@@ -578,46 +623,35 @@ def create_app(
             def on_progress(event) -> None:  # noqa: ANN001 - ProgressEvent
                 nonlocal errored
                 errored = errored or event.type == "error"
-                emit(event.model_dump(exclude_none=True))
+                log.publish(event.model_dump(exclude_none=True))
 
             try:
-                body(emit, on_progress)
+                body(log.publish, on_progress)
             except (EvaluateError, ProofError, ValueError) as exc:
                 if not errored:
-                    emit(ProgressEvent(run_id=run_id, type="error", message=str(exc)).model_dump(exclude_none=True))
+                    log.publish(error_frame(str(exc)))
             except Exception as exc:  # noqa: BLE001 - CUDA OOM, OSError, a dropped engine: still end with a frame
-                # Without this the stream stops with neither `complete` nor `error`,
-                # and `await worker` re-raises into the response body mid-stream.
+                # Without this the stream stops with neither `complete` nor `error`.
                 logger.exception("run_stream.failed", run_id=run_id)
                 if not errored:
-                    message = f"{type(exc).__name__}: {exc}"
-                    emit(ProgressEvent(run_id=run_id, type="error", message=message).model_dump(exclude_none=True))
+                    log.publish(error_frame(f"{type(exc).__name__}: {exc}"))
             finally:
-                _release_run(run_id)  # before the sentinel: a client that saw the end can purge
-                emit(None)  # sentinel: stream is over
+                _release_run(run_id)  # before the log ends: a client that saw the end can purge
+                log.close()
+                run_threads.discard(threading.current_thread())
 
-        async def stream():
-            nonlocal started
-            started = True
-            worker = loop.run_in_executor(None, work)
-            try:
-                while True:
-                    frame = await queue.get()
-                    if frame is None:
-                        break
-                    yield json.dumps(frame) + "\n"
-            finally:
-                await worker
-
-        def release_if_unstarted() -> None:
-            # The body never started (a client gone before the first frame), so
-            # work() never ran and won't release.
-            if not started:
-                _release_run(run_id)
-
-        return StreamingResponse(
-            stream(), media_type="application/x-ndjson", background=BackgroundTask(release_if_unstarted)
-        )
+        # A thread of its own rather than the request's executor: the run must not depend on the request, its loop
+        # or its client. Daemon, so a hung engine can't hold the process open at shutdown past the lifespan's drain.
+        thread = threading.Thread(target=work, name=f"proof-run-{run_id}", daemon=True)
+        run_threads.add(thread)
+        try:
+            thread.start()
+        except BaseException:
+            run_threads.discard(thread)
+            _release_run(run_id)
+            log.close()
+            raise
+        return _watch(run_id, log.follow())
 
     def _image_inputs(request: RunRequest) -> tuple[RunSpec, Path, list[Path]]:
         """Resolve the export and claim the run.
@@ -689,8 +723,10 @@ def create_app(
         Frames: ``start`` (total images) / ``image`` (one landed) / ``progress``
         / ``scoring`` / ``complete`` (the stored report's summary) / ``error``,
         each a ``RunStreamFrame`` member, built from those models so the stream
-        can't drift from the wire schema. Generation runs in a worker thread;
-        frames bridge back via a queue. A ``modality: speech`` body
+        can't drift from the wire schema. Generation runs in a worker thread of
+        its own and outlives this request: a client that disconnects only stops
+        watching, and ``GET /run/{run_id}/stream`` (the ``X-Run-Id`` header names
+        the id) re-attaches. A ``modality: speech`` body
         (:class:`SpeechRunRequest`) generates a speech grid instead and ends with
         a ``generated`` frame (#118).
         """
@@ -814,6 +850,25 @@ def create_app(
             )
 
         return _stream_run(spec.run_id, body)
+
+    @app.get("/run/{run_id}/stream")
+    async def run_watch(run_id: str) -> StreamingResponse:
+        """Re-attach to a run started by ``POST /run/stream``: the same NDJSON frames, from its first.
+
+        Replays every frame the run has emitted so far (its first and its last ``MAX_BUFFERED_FRAMES``), then
+        follows live ones until it ends with ``complete``, ``generated`` or ``error``. A run that already ended is
+        replayed and the stream closes, so a client reads both cases the way it reads ``POST /run/stream``. ``404``
+        for a run this process isn't running and hasn't run in the last ``FINISHED_TTL_S``: its report, if it
+        finished, is at ``GET /report/{run_id}``. Several watchers may follow one run; one leaving affects nothing
+        else.
+        """
+        log = run_logs.get(run_id)
+        if log is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"no running or recent run {run_id!r}; a finished run's report is at /report/{run_id}",
+            )
+        return _watch(run_id, log.follow())
 
     @app.post("/score")
     async def score(
@@ -1033,6 +1088,7 @@ def create_app(
             def purge_one() -> dict:
                 report = store.delete(run_id)
                 run_dir = _remove_run_dir(run_id)
+                run_logs.forget(run_id)  # its frames name images that are gone now
                 if not (report or run_dir):
                     raise HTTPException(status_code=404, detail=f"no run {run_id!r}")
                 return {"run_id": run_id, "report": report, "run_dir": run_dir}
@@ -1059,6 +1115,7 @@ def create_app(
                     for path in sorted(root.iterdir()):
                         if _is_safe_id(path.name) and _remove_run_dir(path.name):
                             removed["run_dirs"] += 1
+                run_logs.forget()
                 return removed
 
             # Claim the whole store rather than hold active_lock across the
