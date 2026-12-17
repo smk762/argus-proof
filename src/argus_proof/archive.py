@@ -172,7 +172,7 @@ def _settled(path: Path) -> Path | None:
         try:
             resolved = current.resolve()
         except (OSError, RuntimeError, ValueError):
-            # resolve() raises RuntimeError on 3.11 and 3.12 for a path it cannot finish, ValueError for a NUL.
+            # resolve() raises RuntimeError on 3.12 for a path it cannot finish, ValueError for a NUL.
             return None
         if resolved == current:
             return resolved

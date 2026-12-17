@@ -18,7 +18,7 @@ jobs:
   ci:
     uses: smk762/argus-ci/.github/workflows/python-ci.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
     with:
-      python-versions: '["3.11", "3.12", "3.13"]'
+      python-versions: '["3.12", "3.13"]'
       ruff-version: "0.15.16"
       test-extras: "dev,server,cli"
       post-test: "uv run --no-sync argus-proof schema --check"
@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uv venv --python 3.11
+      - run: uv venv --python 3.13
       # CPU torch: the import check needs no CUDA, and the CUDA wheels are GBs.
       - run: uv pip install --torch-backend cpu ".[score]"
       - run: uv run --no-sync python scripts/check_scorers.py
