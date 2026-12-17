@@ -332,6 +332,7 @@ def training_images(export_dir: Path) -> list[Path]:
                 value = row.get(key)
                 if isinstance(value, str) and value:
                     candidate = base / value if base is not None else Path(value)
+                    # nosemgrep: data-path-join - only stat'ed and hashed into the training set for the held-out check, never written or returned; ADR 0003 honours abs_path anywhere on disk, and a path outside the export only makes the check stricter
                     if candidate.suffix.lower() in IMAGE_SUFFIXES and candidate.is_file():
                         found.add(candidate.resolve())
     return sorted(found)
