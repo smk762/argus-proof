@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Bombadil** property-based UI testing for the hosted demo (#233): `web/bombadil/spec.ts` checks that exactly one seed is
+  pressed, that the lightbox's title names the pressed seed, a prompt column and a grid row, that "Earlier" and "Later
+  checkpoint" are disabled exactly on the first and last rows, that every tile shows one verdict glyph in its colour,
+  that the lightbox image loads, and that every score chart is labelled, plus Bombadil's default no-error properties.
+  CI's new `bombadil` job runs it for 3 minutes per push through argus-ci's reusable workflow, `continue-on-error`
+  while it beds in. `@antithesishq/bombadil` 0.7.10 is a devDependency of `web/`.
 - **Training-face leak check** (#122): does an output reproduce one real person from the training set? The new
   run-level `LeakScorer` embeds the training export's faces with InsightFace ArcFace (the identity stack, inside the
   scoring pass's GPU lease), groups them into identities, and matches each output face to its nearest training face.
@@ -62,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The demo's evaluation grid rendered as one column on the live site: its column count was a `style="--cols:8"`
+  attribute, which the page's CSP (`style-src 'self'`) blocks, and hydration doesn't re-apply a style that matches. It
+  is now a class. The 404 page, Next's built-in one, was unstyled for the same reason and is now the site's own.
+  `check-static` fails any style attribute or `<style>` block a page's own CSP blocks (#233).
 - A stop (`SIGTERM`) no longer waits without limit while a `/run/stream` (or `GET /run/{run_id}/stream`) response
   is open, which let Docker's 10 s stop grace kill the server mid-run, before the shutdown's run drain (see Changed)
   could start. `argus-proof serve` now closes open responses after `--graceful-timeout` seconds (default 5,

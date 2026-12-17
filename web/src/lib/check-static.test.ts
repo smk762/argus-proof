@@ -43,6 +43,28 @@ describe("check-static", () => {
     expect(check('<img src="/tape/a.webp" srcset="/a.webp 1x, /b.webp 2x">')).toMatchObject({ ok: true });
   });
 
+  it.each([
+    ["a style attribute", '<div style="--cols:8"></div>'],
+    ["a single-quoted style attribute", "<div style='color:red'></div>"],
+    ["a <style> block", "<style>body{margin:0}</style>"],
+  ])("refuses %s the page's CSP blocks (#233)", (_, body) => {
+    const result = check(body);
+    expect(result.ok).toBe(false);
+    expect(result.output).toMatch(/inline styling its CSP blocks/);
+  });
+
+  it("lets inline styling through where the CSP allows it, and ignores markup in a comment", () => {
+    const page = (policy: string, body: string) => ({
+      "index.html": `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head><body>${body}</body></html>`,
+    });
+    const allows = `${POLICY}; style-src 'self' 'unsafe-inline'`;
+    expect(check("", page(allows, '<div style="--cols:8"></div><style>body{margin:0}</style>'))).toMatchObject({ ok: true });
+    expect(check("", page(`${POLICY}; style-src-attr 'unsafe-inline'`, '<div style="--cols:8"></div>'))).toMatchObject({ ok: true });
+    // a hash next to 'unsafe-inline' makes the browser ignore 'unsafe-inline'
+    expect(check("", page(`${POLICY}; style-src 'unsafe-inline' 'sha256-AAAA'`, '<div style="x:1"></div>')).ok).toBe(false);
+    expect(check('<!-- <div style="--cols:8"></div> --><div style=""></div>')).toMatchObject({ ok: true });
+  });
+
   it("refuses a symlink in the export", () => {
     // audit pack-argus-proof-6045622f95: Dirent.isFile() is false for a symlink, so the scan never saw it.
     const outside = mkdtempSync(join(tmpdir(), "proof-secret-"));
@@ -163,7 +185,9 @@ describe("check-static", () => {
 
   it("passes CSS that loads only from its own origin or inline data", () => {
     const css = 'a{background:url(/a.webp)}b{background:url("data:image/png;base64,AA==")}@import "/b.css";';
-    expect(check('<div style="background:url(/a.webp)"></div>', { "a.css": css })).toMatchObject({ ok: true });
+    // A policy that lets the style attribute apply, so only where it loads from is under test.
+    const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${POLICY}; style-src 'self' 'unsafe-inline'"/></head><body><div style="background:url(/a.webp)"></div></body></html>`;
+    expect(check("", { "index.html": page, "a.css": css })).toMatchObject({ ok: true });
   });
 
   it.each([
