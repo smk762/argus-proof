@@ -374,10 +374,10 @@ beside them. The fields it had before are unchanged. Proof has no loading phase 
 still open: a `/run/stream` stays open for its whole run, so its client sees the stream end without `complete`. The
 run itself goes on: the shutdown then waits up to 5 minutes for runs still going, so each stores its report and gives
 back its GPU lease before proof signs off the GPU broker. A run still going after that is cut off and stores nothing.
-The container's stop grace must cover both, graceful timeout plus drain (5 s + 300 s): Docker's default is 10 s, after
-which it kills the process and every run in progress is lost. Give it more with `docker stop -t 330`,
-`docker run --stop-timeout 330`, or `stop_grace_period` in compose (below). With no run going, a stop takes at most
-the graceful timeout.
+The process then exits, as PID 1 in the image too (the run threads don't hold it open). The container's stop grace
+must cover both, graceful timeout plus drain (5 s + 300 s): Docker's default is 10 s, after which it kills the
+process and every run in progress is lost. Give it more with `docker stop -t 330`, `docker run --stop-timeout 330`,
+or `stop_grace_period` in compose (below). With no run going, a stop takes at most the graceful timeout.
 
 **Compose labels.** Proof ships no compose file (argus-studio's stack runs it). A compose file that runs it should
 label the container so argus-iris's directory can list it, repeat the peer name in its environment, and mount the suite

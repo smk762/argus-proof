@@ -3,7 +3,8 @@
 uvicorn waits for open responses before it runs the app's lifespan shutdown, and a ``/run/stream`` response stays
 open for the whole run, so with no ``timeout_graceful_shutdown`` a stop waited as long as the run did and a container's
 stop grace killed the process first. Once uvicorn's shutdown returns it re-raises the SIGTERM, which ends the process
-there and then, so whatever the lifespan shutdown doesn't wait for is cut off.
+there and then (as PID 1 the re-raise is ignored, but the run threads are daemons, so the process still exits), so
+whatever the lifespan shutdown doesn't wait for is cut off.
 
 These start the server in a subprocess (no GPU: the shared fake backend, held mid-run until the test lets it go),
 send it a real SIGTERM, and check the order: the stream is closed after the graceful timeout, the run goes on and
