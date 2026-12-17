@@ -156,10 +156,16 @@ class RunLogs:
         self._logs: dict[str, RunLog] = {}
 
     def open(self, run_id: str) -> RunLog:
-        """A new, empty log for *run_id*, replacing a finished run's log of the same id."""
+        """A new, empty log for *run_id*, replacing a finished (or error-terminated) run's log of the same id.
+
+        Raises :class:`RuntimeError` if *run_id* already has an active log.
+        """
         log = RunLog(run_id, max_frames=self._max_frames, clock=self._clock)
         with self._lock:
             self._prune()
+            existing = self._logs.get(run_id)
+            if existing is not None and not existing.finished and (existing.last or {}).get("type") != "error":
+                raise RuntimeError(f"run {run_id!r} already has an open log")
             self._logs[run_id] = log
         return log
 
