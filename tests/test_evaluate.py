@@ -81,6 +81,31 @@ def test_backend_from_env_remote_needs_url(monkeypatch) -> None:  # noqa: ANN001
         backend_from_env("remote")
 
 
+def test_backend_from_env_remote_plaintext_http_requires_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_proof.backends.remote import RemoteBackend
+
+    monkeypatch.setenv("PROOF_REMOTE_URL", "http://svc.example")
+    monkeypatch.setenv("PROOF_REMOTE_API_KEY", "secret")
+    monkeypatch.delenv("PROOF_REMOTE_ALLOW_HTTP", raising=False)
+    with pytest.raises(BackendError, match="PROOF_REMOTE_ALLOW_HTTP"):
+        backend_from_env("remote")
+
+    monkeypatch.setenv("PROOF_REMOTE_ALLOW_HTTP", "0")
+    with pytest.raises(BackendError, match="PROOF_REMOTE_ALLOW_HTTP"):
+        backend_from_env("remote")
+
+    monkeypatch.setenv("PROOF_REMOTE_ALLOW_HTTP", "1")
+    backend = backend_from_env("remote")
+    assert isinstance(backend, RemoteBackend)
+    assert backend.transport.headers["Authorization"] == "Bearer secret"
+
+    monkeypatch.delenv("PROOF_REMOTE_ALLOW_HTTP", raising=False)
+    monkeypatch.setenv("PROOF_REMOTE_URL", "https://svc.example")
+    https_backend = backend_from_env("remote")
+    assert isinstance(https_backend, RemoteBackend)
+    assert https_backend.transport.headers["Authorization"] == "Bearer secret"
+
+
 def test_backend_from_env_unknown_name(monkeypatch, tmp_path: Path) -> None:  # noqa: ANN001
     monkeypatch.setenv("PROOF_MODELS_DIR", str(tmp_path))
     with pytest.raises(BackendError, match="unknown generation backend"):

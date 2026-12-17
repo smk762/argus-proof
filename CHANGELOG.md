@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Python 3.12 is the floor; 3.11 is dropped** (`requires-python = ">=3.12"`, was `>=3.11`; #238). The image builds
+  `FROM python:3.13-slim` in both stages (was 3.11), CI tests 3.12 and 3.13 (was 3.11, 3.12 and 3.13), the release's
+  install check runs on 3.12 and 3.13, the `score-imports` job resolves and imports the `[score]` extra on 3.13, and
+  ruff targets `py312`. The `[score]` extra was checked on 3.13 with CPU torch; the CUDA `-score` image is first built on 3.13 at release.
 - argus-cortex is pinned (`>=0.22.0,<0.23`; was `>=0.20,<0.21`). A set but unrecognised `ARGUS_PROOF_READ_ONLY` or
   `ARGUS_PROOF_DEVMODE` (`=enabled`) now stops the server at start, naming the variable, where it used to read as off.
 - Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject. They reach PyPI with the next release.
@@ -27,6 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PROOF_NUDENET_TIMEOUT` of `inf` or `1e400` falls back to the default instead of waiting forever.
 - `score_files` (`POST /score`): filenames and crops of the wrong length are refused before the scoring pass, and each
   score is paired with its image by id, not by position.
+- Release images: only the newest final `vX.Y.Z` moves `latest` and `latest-score`. A hotfix tag of an older line
+  (v0.4.2 after v0.5.0) no longer repoints them backwards, through either the explicit `latest` tag or
+  metadata-action's default `latest=auto`.
+- Release: a re-run that rebuilt a file PyPI already holds with other bytes now fails before uploading, instead of
+  being skipped as already published.
+- Demo deploy: a push deploys only a `v*` tag, in the job's condition as well as its trigger.
+- Demo deploy: a dispatch from a branch named `DEV` or a tag named `V1` no longer deploys. GitHub's `==` ignores
+  case, so the job now checks the exact ref before any step has the deploy secrets.
 - Archive: the check that a restored image lands inside its run directory now reads the path only once it is
   resolved until it stops changing, and a path that cannot be resolved, or that the OS cannot follow, is refused
   instead of raising. The answer is the same on Python 3.11, 3.12 and 3.13 (#233).
@@ -505,7 +517,9 @@ identity references that are copies of training images are refused; and argus-co
   (#58), like curator's `RESPONSE_ONLY`: the `EvalReport` tree, `RunManifest`, `ReportSummary`,
   the stream frames, `GateResult`, `RejectArchive` and the grid plan. Models a client
   builds (`RunSpec`, the configs, `SamplingParams`, `RejectReason`, `ProgressEvent`) are
-  unchanged. Payloads and validation are the same; generated client types get stricter.
+  unchanged. The payloads proof sends and the Python models' validation are the same. A consumer that validates
+  against `schema/proof-wire.schema.json` (or uses generated client types) now rejects one of these payloads that
+  omits such a field; proof never sends one. This shipped as part of wire 1.4, marked additive for that reason.
 
 ### Fixed
 - **A run is refused instead of silently dropping a value** (#60) when the template

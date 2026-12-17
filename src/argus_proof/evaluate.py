@@ -68,6 +68,8 @@ DEFAULT_COMFYUI_URL = "http://127.0.0.1:8188"
 ENV_A1111_URL = "A1111_BASE_URL"
 ENV_REMOTE_URL = "PROOF_REMOTE_URL"
 ENV_REMOTE_API_KEY = "PROOF_REMOTE_API_KEY"
+ENV_REMOTE_ALLOW_HTTP = "PROOF_REMOTE_ALLOW_HTTP"
+_TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
 ENV_RUNS_DIR = "ARGUS_PROOF_RUNS_DIR"
 ENV_LIKENESS_MODEL = "PROOF_LIKENESS_MODEL"
 
@@ -189,7 +191,13 @@ def backend_from_env(
         url = os.environ.get(ENV_REMOTE_URL)
         if not url:
             raise EvaluateError("PROOF_BACKEND=remote needs PROOF_REMOTE_URL set to the hosted generation endpoint")
-        return get_backend("remote", base_url=url, api_key=os.environ.get(ENV_REMOTE_API_KEY) or None)
+        allow_http = os.environ.get(ENV_REMOTE_ALLOW_HTTP, "").strip().lower() in _TRUTHY_ENV
+        return get_backend(
+            "remote",
+            base_url=url,
+            api_key=os.environ.get(ENV_REMOTE_API_KEY) or None,
+            allow_insecure_http=allow_http,
+        )
     # Unknown name: let get_backend raise its BackendError naming the known set.
     return get_backend(resolved)
 
