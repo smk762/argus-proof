@@ -213,7 +213,11 @@ def _copied_to(stage: Stage) -> set[str]:
             continue
         resolved = posixpath.normpath(posixpath.join(ins.workdir, target))
         is_dir = target.endswith("/") or target in (".", "./") or resolved == ins.workdir or len(sources) > 1
-        landed.update(posixpath.join(resolved, posixpath.basename(src.rstrip("/"))) for src in sources if is_dir)
+        landed.update(
+            posixpath.normpath(posixpath.join(resolved, posixpath.basename(src.rstrip("/"))))
+            for src in sources
+            if is_dir
+        )
         if not is_dir:
             landed.add(resolved)
     return landed
@@ -235,6 +239,14 @@ def test_the_manifest_is_found_however_its_copy_is_spelled() -> None:
         "COPY --from=build /src/gpu-tenant.yaml /app/x.yaml\n",
     ):
         assert "/app/gpu-tenant.yaml" not in _copied_to(stages(head + copy)[-1]), copy
+
+
+def test_copied_to_normalizes_dot_and_dotdot_sources() -> None:
+    head = "FROM python:3.11-slim\nWORKDIR /app\n"
+    assert _copied_to(stages(head + "COPY . /app\n")[-1]) == {"/app"}
+    assert _copied_to(stages(head + "COPY ./ /app/\n")[-1]) == {"/app"}
+    assert _copied_to(stages(head + "COPY src/. /app\n")[-1]) == {"/app"}
+    assert _copied_to(stages(head + "COPY .. /app/\n")[-1]) == {"/"}
 
 
 # Every image a stage may start FROM, by repository (tag and digest stripped): code only.
@@ -424,10 +436,42 @@ def _useradd(args: list[str]) -> tuple[str | None, list[str]] | None:
     return uid, operands
 
 
+def _join_shell_continuations(run: str) -> str:
+    """Strip unquoted/double-quoted backslash-newline continuations before splitting on newlines."""
+    out: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(run)
+    while i < n:
+        ch = run[i]
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            out.append(ch)
+            i += 1
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+            out.append(ch)
+            i += 1
+        elif ch == "\\" and not in_single:
+            if i + 1 < n and run[i + 1] == "\n":
+                i += 2
+            elif i + 2 < n and run[i + 1] == "\r" and run[i + 2] == "\n":
+                i += 3
+            else:
+                out.append(run[i : i + 2])
+                i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def _commands(run: str) -> list[list[str]]:
-    """The simple commands of a RUN's shell line, split at ``&&``, ``||``, ``;``, ``|`` and the like, quoting honoured
-    (a ``useradd`` inside an ``echo "…"`` is not a command). An unparseable line has none."""
-    lexer = shlex.shlex(run, posix=True, punctuation_chars=True)
+    """The simple commands of a RUN's shell line, split at newlines, ``&&``, ``||``, ``;``, ``|`` and the like,
+    quoting honoured (a ``useradd`` inside an ``echo "…"`` is not a command). An unparseable line has none."""
+    lexer = shlex.shlex(_join_shell_continuations(run), posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     commands: list[list[str]] = [[]]
     try:
@@ -441,11 +485,13 @@ def _commands(run: str) -> list[list[str]]:
     return [c for c in commands if c]
 
 
-def _creates_uid_1000(command: list[str], name: str) -> bool:
-    """Whether *command* is a useradd that creates *name* with uid 1000: the name is its one operand."""
+def _creates_uid_1000(command: list[str], name: str | None) -> bool:
+    """Whether *command* is a useradd that creates *name* (or any single user when *name* is None) with uid 1000."""
     at = next((k for k, word in enumerate(command) if posixpath.basename(word) == "useradd"), None)
     parsed = None if at is None else _useradd(command[at + 1 :])
-    return parsed is not None and parsed[1] == [name] and (parsed[0] or "").isdigit() and int(parsed[0] or "") == 1000
+    if parsed is None or not (parsed[0] or "").isdigit() or int(parsed[0] or "") != 1000:
+        return False
+    return len(parsed[1]) == 1 if name is None else parsed[1] == [name]
 
 
 def _final_stage_user_problem(text: str) -> str | None:  # nosemgrep: dockerfile-user-copy proof pins uid 1000
@@ -467,8 +513,11 @@ def _final_stage_user_problem(text: str) -> str | None:  # nosemgrep: dockerfile
     name = user.split(":", 1)[0]
     if name in {"root", "0"}:
         return f"the final stage's USER is {user}"
+    if name.isdigit() and int(name) != 1000:
+        return f"the final stage's USER is {user}, not uid 1000"
+    expected_name = None if name.isdigit() else name
     runs = [ins for ins in final if ins.keyword == "RUN"]
-    if not any(_creates_uid_1000(command, name) for ins in runs for command in _commands(ins.command)):
+    if not any(_creates_uid_1000(command, expected_name) for ins in runs for command in _commands(ins.command)):
         return f"no RUN in the final stage creates {user} with uid 1000"
     return None
 
@@ -515,6 +564,25 @@ def test_a_root_runtime_user_is_caught_however_it_is_spelled() -> None:
         "FROM python:3.11-slim\nARG WHO=proof\nRUN useradd --uid 1000 proof\nUSER ${WHO}\n",
     ):
         assert _final_stage_user_problem(good) is None, good
+
+
+def test_commands_splits_multiline_run_scripts() -> None:
+    assert _commands("apt-get update\nuseradd --uid 1000 proof") == [
+        ["apt-get", "update"],
+        ["useradd", "--uid", "1000", "proof"],
+    ]
+    assert _commands('echo "a\nuseradd --uid 1000 proof"\nmkdir /x') == [
+        ["echo", "a\nuseradd --uid 1000 proof"],
+        ["mkdir", "/x"],
+    ]
+    assert _commands("useradd \\\n  --uid 1000 proof") == [["useradd", "--uid", "1000", "proof"]]
+
+
+def test_numeric_user_1000_is_accepted_when_useradd_pins_uid_1000() -> None:
+    assert _final_stage_user_problem("FROM python:3.11-slim\nRUN useradd --uid 1000 app\nUSER 1000\n") is None
+    assert _final_stage_user_problem("FROM python:3.11-slim\nRUN useradd --uid 1000 app\nUSER 1000:1000\n") is None
+    assert _final_stage_user_problem("FROM python:3.11-slim\nRUN useradd --uid 1000 app\nUSER 1001\n") is not None
+    assert _final_stage_user_problem("FROM python:3.11-slim\nUSER 1000\n") is not None
 
 
 def _missing_citations(text: str) -> list[str]:
