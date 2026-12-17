@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
-import { gridCols, refLines } from "@/lib/grid";
+import { colsClass, gridCols, refLines } from "@/lib/grid";
 import { fmt, type Metric, type Passed, VERDICT, verdictKey } from "@/lib/tape";
 
 import { VerdictBadge } from "./ui";
@@ -54,7 +54,7 @@ const METRIC_ROWS: { key: Metric; label: string }[] = [
 ];
 
 // Fixed columns on a phone (the box scrolls); shared-out columns from sm up. Never `1fr` under min-w-max: it would
-// resolve to the images' intrinsic 512 px. The column count is the tape's prompt count, set as --cols on the grid.
+// resolve to the images' intrinsic 512 px. The column count is the tape's prompt count, set as --cols by colsClass().
 const COLS = "grid-cols-[5.25rem_repeat(var(--cols),5.25rem)] sm:grid-cols-[6.5rem_repeat(var(--cols),minmax(0,1fr))]";
 const TILE_BTN =
   "group relative block w-full overflow-hidden rounded-md border border-base-600/60 bg-base-900 focus-visible:outline-offset-1 hover:border-interactive";
@@ -136,10 +136,10 @@ export function EvalGrid({
       </div>
 
       <div className="-mx-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0" tabIndex={0} aria-label="Evaluation grid, scrolls sideways">
-        <div className={`grid min-w-max gap-1.5 sm:min-w-0 ${COLS}`} style={{ "--cols": gridCols(prompts.length) } as React.CSSProperties}>
+        <div className={`grid min-w-max gap-1.5 sm:min-w-0 ${COLS} ${colsClass(gridCols(prompts.length))}`}>
           <div className="sticky left-0 z-10 bg-base-900" />
           {prompts.map((p, i) => (
-            <div key={i} className="min-w-0 px-0.5 pb-1 text-caption leading-tight text-text-muted" title={p}>
+            <div key={i} data-prompt-col className="min-w-0 px-0.5 pb-1 text-caption leading-tight text-text-muted" title={p}>
               <span className="font-semibold text-text-secondary">P{i + 1}</span> <span className="line-clamp-2">{p}</span>
             </div>
           ))}
@@ -183,10 +183,12 @@ export function EvalGrid({
   );
 }
 
-function RowLabel({ label, note, recommended = false }: { label: string; note?: string; recommended?: boolean }) {
+function RowLabel({ label, note, recommended = false, variant = false }: { label: string; note?: string; recommended?: boolean; variant?: boolean }) {
   return (
     <div className="sticky left-0 z-10 flex flex-col justify-center bg-base-900 pr-1.5">
-      <span className={`text-small font-semibold ${recommended ? "text-interactive" : "text-text-primary"}`}>{label}</span>
+      <span data-variant-label={variant ? "" : undefined} className={`text-small font-semibold ${recommended ? "text-interactive" : "text-text-primary"}`}>
+        {label}
+      </span>
       {note ? <span className={`text-caption leading-tight ${recommended ? "font-semibold text-interactive" : "text-text-muted"}`}>{note}</span> : null}
     </div>
   );
@@ -196,7 +198,7 @@ function Row({ row, ri, seed, onOpen }: { row: GridRow; ri: number; seed: number
   const note = row.recommended ? "ship this" : ri === 0 ? "base SDXL" : undefined;
   return (
     <>
-      <RowLabel label={row.label} note={note} recommended={row.recommended} />
+      <RowLabel label={row.label} note={note} recommended={row.recommended} variant />
       {row.cells.map((bySeed, pi) => {
         const im = bySeed[seed];
         const v = VERDICT[verdictKey(im.passed)];
@@ -204,13 +206,14 @@ function Row({ row, ri, seed, onOpen }: { row: GridRow; ri: number; seed: number
           <button
             key={pi}
             type="button"
+            data-tile
             className={`${TILE_BTN} ${row.recommended ? "ring-2 ring-accent-primary ring-offset-1 ring-offset-base-900" : ""}`}
             onClick={() => onOpen(pi)}
             aria-label={`${row.label}, prompt ${pi + 1}: ${v.label}, identity ${fmt(im.metrics.identity)}`}
           >
             <img src={im.tile} alt="" width={512} height={512} loading="lazy" decoding="async" className="aspect-square h-auto w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-base-900/85 px-1 py-0.5 text-caption leading-tight text-text-primary">
-              <span aria-hidden="true" className={im.passed === true ? "text-success" : im.passed === null ? "text-warning" : "text-error"}>
+              <span aria-hidden="true" data-verdict-glyph className={im.passed === true ? "text-success" : im.passed === null ? "text-warning" : "text-error"}>
                 {v.mark}
               </span>
               <span className="font-mono tabular-nums">{fmt(im.metrics.identity)}</span>

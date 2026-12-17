@@ -12,6 +12,14 @@ describe("evaluation grid layout", () => {
     expect(gridCols(0)).toBe(1);
   });
 
+  it("sets the column count with a class, never an inline style the CSP blocks", async () => {
+    const { colsClass } = await grid();
+    expect(colsClass(8)).toBe("[--cols:8]");
+    expect(colsClass(1)).toBe("[--cols:1]");
+    expect(() => colsClass(17)).toThrow(/1 to 16/);
+    expect(() => colsClass(0)).toThrow();
+  });
+
   it("fills every refs line to exactly the prompt columns, whatever the ref count", async () => {
     const { gridCols, refLines } = await grid();
     for (const [nRefs, cols] of [[8, 8], [3, 8], [11, 8], [8, 5], [0, 4]]) {

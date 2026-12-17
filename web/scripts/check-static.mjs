@@ -10,6 +10,9 @@
 //     action or formaction that submits to one, no <meta http-equiv=refresh> to one, no <base>, and no CSS url(),
 //     @import or absolute URL string (image-set(), src()) to one, CSS escapes and comments read as the browser reads
 //     them, in a stylesheet, a <style> block or a style attribute, nor in an <iframe srcdoc> document
+//   - no page has a style attribute or a <style> block its own CSP blocks (style-src 'self' with no 'unsafe-inline'):
+//     the browser drops it silently, so the page renders without it. The grid's style="--cols:8" collapsed the
+//     evaluation grid into one column this way (#233)
 //   - the tape is in the export, every image it lists is there, and there is no image under tape/ it doesn't list
 //   - every tape image is a WebP by its bytes (RIFF....WEBP), not only its name, and carries no EXIF or XMP chunk (the
 //     text scan skips images, so metadata is refused here rather than read)
@@ -273,6 +276,50 @@ export function hasCspMeta(html) {
   return false;
 }
 
+/** The directives of the first CSP `<meta>` in *html*'s `<head>` (names lower-cased), or null when it has none. */
+function cspDirectives(html) {
+  const head = /<head\b[^>]*>([\s\S]*?)<\/head\s*>/i.exec(html.replace(/<!--[\s\S]*?-->/g, ""))?.[1] ?? "";
+  for (const [, rawName, rest] of head.matchAll(ANY_TAG)) {
+    if (rawName.toLowerCase() !== "meta") continue;
+    const attrs = attributes(rest);
+    if ((attrs.get("http-equiv") ?? "").trim().toLowerCase() !== "content-security-policy") continue;
+    return new Map(
+      (attrs.get("content") ?? "")
+        .split(";")
+        .map((d) => d.trim().split(/\s+/))
+        .filter(([name]) => name)
+        .map(([name, ...sources]) => [name.toLowerCase(), sources]),
+    );
+  }
+  return null;
+}
+
+/** Whether *sources* let inline styles apply: 'unsafe-inline', and no hash or nonce (with one, a browser ignores it). */
+const inlineAllowed = (sources) =>
+  sources.some((src) => src.toLowerCase() === "'unsafe-inline'") &&
+  !sources.some((src) => /^'(?:sha(?:256|384|512)|nonce)-/i.test(src));
+
+/**
+ * The style attributes and `<style>` blocks in *html* that its own CSP blocks, as tag snippets. A browser drops them
+ * without a visible error, so the page renders without that styling. Attributes follow `style-src-attr`, blocks
+ * `style-src-elem`, each falling back to `style-src`, then `default-src`; a page with no CSP blocks nothing. Hash
+ * sources for a block aren't matched: scripts/csp.mjs hashes no styles.
+ *
+ * @param {string} html @returns {string[]}
+ */
+export function blockedStyles(html) {
+  const directives = cspDirectives(html);
+  if (!directives) return [];
+  const effective = (name) => directives.get(name) ?? directives.get("style-src") ?? directives.get("default-src") ?? [];
+  const markup = html.replace(/<!--[\s\S]*?-->/g, "");
+  const hits = [];
+  if (!inlineAllowed(effective("style-src-attr")))
+    for (const [tag, , rest] of markup.matchAll(ANY_TAG)) if ((attributes(rest).get("style") ?? "").trim()) hits.push(tag);
+  if (!inlineAllowed(effective("style-src-elem")))
+    for (const [block, css] of markup.matchAll(STYLE_BLOCK)) if (css.trim()) hits.push(block);
+  return hits;
+}
+
 /**
  * Opsec problems in one exported file's text: the deny-list and private paths/addresses/emails, and a path from the
  * recording container. Run over every text file in the export, not only the pages: JS chunks, RSC payloads and JSON
@@ -319,6 +366,9 @@ export function checkExport(out, denylist) {
     const markup = readFileSync(file, "utf8");
     if (/\.html$/i.test(file) && !hasCspMeta(markup))
       problems.push(`${file} has no CSP <meta>`);
+    if (/\.html$/i.test(file))
+      for (const tag of blockedStyles(markup))
+        problems.push(`${file} has inline styling its CSP blocks, so it never applies: ${tag.slice(0, 120)}`);
     // An SVG file fetches through <image>/<use> and its CSS as a page does.
     for (const tag of foreignLoads(markup)) problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
   }
