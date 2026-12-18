@@ -287,3 +287,17 @@ def test_a_new_run_replaces_a_finished_log_of_the_same_id() -> None:
     old.close()
     new = logs.open("r")
     assert new is not old and logs.get("r") is new
+
+
+def test_open_refuses_to_replace_a_running_log() -> None:
+    logs = RunLogs(clock=lambda: 0.0)
+    empty = logs.open("empty")
+    with pytest.raises(RuntimeError, match="already has an open log"):
+        logs.open("empty")
+    assert logs.get("empty") is empty
+
+    live = logs.open("r")
+    live.publish({"type": "start", "n": 0})
+    with pytest.raises(RuntimeError, match="already has an open log"):
+        logs.open("r")
+    assert logs.get("r") is live
