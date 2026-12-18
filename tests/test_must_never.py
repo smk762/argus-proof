@@ -199,10 +199,21 @@ def test_the_image_fetches_no_model_weights() -> None:
     assert "/app/gpu-tenant.yaml" in _copied_to(_dockerfile_stages()[-1]), "the final stage copies no gpu-tenant.yaml"
 
 
+def _copy_source_name(src: str) -> str:
+    """The name a directory COPY/ADD destination takes from *src*.
+
+    ``.`` and ``..`` are directories, not filenames. Joining the basename ``..`` onto the destination
+    walks out of it (``/app/..`` → ``/``); the copy's contents land in the destination itself.
+    """
+    name = posixpath.basename(src.rstrip("/"))
+    return "." if name in (".", "..") else name
+
+
 def _copied_to(stage: Stage) -> set[str]:
     """Where the stage's COPY/ADD instructions put files: a relative destination is under that instruction's WORKDIR,
     and a destination that is a directory (a trailing ``/``, ``.``, the WORKDIR itself, or several sources) takes
-    each source's basename (audit pack-argus-proof-d94a5074a9)."""
+    each source's basename (audit pack-argus-proof-d94a5074a9). A ``.`` or ``..`` source does not change that
+    destination (audit pack-argus-proof-9a7a4f4ca5)."""
     landed: set[str] = set()
     for ins in stage.instructions:
         if ins.keyword not in ("COPY", "ADD") or len(ins.operands) < 2:
@@ -216,7 +227,7 @@ def _copied_to(stage: Stage) -> set[str]:
         resolved = posixpath.normpath(posixpath.join(ins.workdir, target))
         is_dir = target.endswith("/") or target in (".", "./") or resolved == ins.workdir or len(sources) > 1
         landed.update(
-            posixpath.normpath(posixpath.join(resolved, posixpath.basename(src.rstrip("/"))))
+            posixpath.normpath(posixpath.join(resolved, _copy_source_name(src)))
             for src in sources
             if is_dir
         )
@@ -248,7 +259,12 @@ def test_copied_to_normalizes_dot_and_dotdot_sources() -> None:
     assert _copied_to(stages(head + "COPY . /app\n")[-1]) == {"/app"}
     assert _copied_to(stages(head + "COPY ./ /app/\n")[-1]) == {"/app"}
     assert _copied_to(stages(head + "COPY src/. /app\n")[-1]) == {"/app"}
-    assert _copied_to(stages(head + "COPY .. /app/\n")[-1]) == {"/"}
+    # Destination `/app/` normalizes to `/app`. `..` is a directory source, so it must not walk that
+    # destination up to `/` (audit pack-argus-proof-9a7a4f4ca5).
+    assert _copied_to(stages(head + "COPY .. /app/\n")[-1]) == {"/app"}
+    assert _copied_to(stages(head + "COPY src/.. /app/\n")[-1]) == {"/app"}
+    # `..` elsewhere in the source is normalized to the real basename; it does not change the destination.
+    assert _copied_to(stages(head + "COPY src/../gpu-tenant.yaml /app/\n")[-1]) == {"/app/gpu-tenant.yaml"}
 
 
 # Every image a stage may start FROM, by repository (tag and digest stripped): code only.
