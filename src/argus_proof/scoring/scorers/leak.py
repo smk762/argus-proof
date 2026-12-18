@@ -212,12 +212,18 @@ class LeakScorer:
         report.largest_cluster_share = max(sizes.values()) / len(faces)
 
         matches: list[LeakMatch] = []
+        no_face = 0
         degenerate = 0
         for img in images:
             raw = self.embedder.embed(Path(img.path))
             vec = _unit(raw)
             if vec is None:
-                degenerate += raw is not None  # a face whose embedding is zero or not finite: not comparable
+                # No face and a face whose embedding is zero or not finite are different: both are left out of the
+                # comparison, and both have to show up in not_checked (audit pack-argus-proof-f4fb3bffe8).
+                if raw is None:
+                    no_face += 1
+                else:
+                    degenerate += 1
                 continue
             sims = train @ vec
             nearest = int(np.argmax(sims))
@@ -232,6 +238,8 @@ class LeakScorer:
                     cluster_size=sizes[label],
                 )
             )
+        if no_face:
+            report.not_checked.append(f"leak: {no_face} output(s) had no detectable face and were not compared")
         if degenerate:
             report.not_checked.append(f"leak: {degenerate} output face(s) had a degenerate embedding")
         matches.sort(key=lambda m: m.similarity, reverse=True)
