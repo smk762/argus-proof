@@ -80,7 +80,8 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 # 1.12: additive — PoseComparison.close_excess accepts [-1, 1]: it is a
 #      difference of two shares, negative when outputs sit near training frames
 #      less often than the training frames sit near each other. A 1.11 reader
-#      refuses only that negative value.
+#      refuses only that negative value. (Wrong: puppet clamps it at 0, so the
+#      negative case never arrived; reverted in 1.20.)
 # 1.13: additive — ScorerProvenance.extra_files pins the weights files a scorer
 #      loaded beside model_file (InsightFace's face detector, CLIP-IQA+'s learned
 #      prompts). Identity, CLIPScore and CLIP-IQA now fill model_file too (#105).
