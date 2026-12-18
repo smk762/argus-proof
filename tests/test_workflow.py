@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from argus_proof.backends.base import BackendError
-from argus_proof.backends.workflow import example_template, render_workflow
+from argus_proof.backends.workflow import _packaged, example_template, render_workflow
 from argus_proof.models import LoRASpec, RunSpec, SamplingParams
 
 
@@ -264,3 +264,10 @@ def test_a_sampler_name_is_not_a_model_file() -> None:
     template = example_template()
     template["99"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
     render_workflow(template, make_spec(), seed=1)
+
+
+def test_a_packaged_template_name_cannot_climb_out_of_the_package() -> None:
+    """A template name is one filename under the packaged templates directory. One that climbs out is refused
+    before the join can read another file in the package."""
+    with pytest.raises(BackendError, match="not a packaged template name"):
+        _packaged("../models.py")

@@ -44,6 +44,8 @@ import json
 import re
 from pathlib import Path
 
+from argus_cortex.fs import PathRefused, safe_name
+
 from argus_proof.backends.base import BackendError
 from argus_proof.models import RunSpec
 
@@ -81,7 +83,12 @@ def load_template(path: Path) -> dict:
 
 
 def _packaged(name: str) -> dict:
-    resource = importlib.resources.files("argus_proof").joinpath("templates", name)
+    """One packaged template. *name* is a single filename, never a path out of ``templates``."""
+    try:
+        filename = safe_name(name, label="template")
+    except PathRefused as exc:
+        raise BackendError(f"workflow template {name!r} is not a packaged template name") from exc
+    resource = importlib.resources.files("argus_proof").joinpath("templates", filename)
     return json.loads(resource.read_text(encoding="utf-8"))
 
 
