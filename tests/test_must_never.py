@@ -226,12 +226,9 @@ def _copied_to(stage: Stage) -> set[str]:
             raise ValueError(f"COPY/ADD destination {dest!r} could not be expanded: {ins}")
         resolved = posixpath.normpath(posixpath.join(ins.workdir, target))
         is_dir = target.endswith("/") or target in (".", "./") or resolved == ins.workdir or len(sources) > 1
-        landed.update(
-            posixpath.normpath(posixpath.join(resolved, _copy_source_name(src)))
-            for src in sources
-            if is_dir
-        )
-        if not is_dir:
+        if is_dir:
+            landed.update(posixpath.normpath(posixpath.join(resolved, _copy_source_name(src))) for src in sources)
+        else:
             landed.add(resolved)
     return landed
 
