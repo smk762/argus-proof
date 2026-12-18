@@ -6,6 +6,7 @@ deploy and what a step writes to `$GITHUB_OUTPUT` (audit pack-argus-proof-9dee7a
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
@@ -50,7 +51,50 @@ class _Context(dict):
 
 # The subset of the expression language the workflows' conditions use. Anything else fails the test rather than
 # being evaluated wrong.
-_ALLOWED = re.compile(r"^(?:\s+|&&|\|\||==|!=|\(|\)|,|'[^']*'|startsWith|github(?:\.[A-Za-z_][\w-]*)+)*$")
+_ALLOWED = re.compile(r"^(?:\s|&&|\|\||==|!=|\(|\)|,|'[^']*'|startsWith|github(?:\.[A-Za-z_][\w-]*)+)*$")
+
+
+def _eval_node(node: ast.AST, ctx: _Context) -> Any:
+    """Evaluate a parsed GitHub `if:` expression AST without ``eval``."""
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            return all(bool(_eval_node(v, ctx)) for v in node.values)
+        if isinstance(node.op, ast.Or):
+            return any(bool(_eval_node(v, ctx)) for v in node.values)
+        raise AssertionError(f"unsupported boolean operator: {ast.dump(node.op)}")
+    if isinstance(node, ast.Compare):
+        left = _eval_node(node.left, ctx)
+        for op, comparator in zip(node.ops, node.comparators, strict=True):
+            right = _eval_node(comparator, ctx)
+            if isinstance(op, ast.Eq):
+                ok = left == right
+            elif isinstance(op, ast.NotEq):
+                ok = left != right
+            else:
+                raise AssertionError(f"unsupported comparison: {ast.dump(op)}")
+            if not ok:
+                return False
+            left = right
+        return True
+    if isinstance(node, ast.Call):
+        if (
+            not (isinstance(node.func, ast.Name) and node.func.id == "startsWith")
+            or len(node.args) != 2
+            or node.keywords
+        ):
+            raise AssertionError(f"unsupported call: {ast.dump(node)}")
+        s = _eval_node(node.args[0], ctx)
+        p = _eval_node(node.args[1], ctx)
+        return str(s).lower().startswith(str(p).lower())
+    if isinstance(node, ast.Attribute):
+        if node.attr.startswith("_"):
+            raise AssertionError(f"private attribute access refused: {node.attr}")
+        return getattr(_eval_node(node.value, ctx), node.attr)
+    if isinstance(node, ast.Name) and node.id == "github":
+        return ctx
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    raise AssertionError(f"unsupported expression node: {ast.dump(node)}")
 
 
 def condition(expression: str, github: dict) -> bool:
@@ -58,8 +102,7 @@ def condition(expression: str, github: dict) -> bool:
     assert _ALLOWED.match(expression), f"condition uses syntax this harness doesn't evaluate: {expression}"
     # Parenthesised, so the line breaks a folded `>-` block keeps (around more-indented lines) stay inside it.
     python = "(" + expression.replace("&&", " and ").replace("||", " or ") + ")"
-    names = {"github": _Context(github), "startsWith": lambda s, p: str(s).lower().startswith(p.lower())}
-    return bool(eval(python, {"__builtins__": {}}, names))  # noqa: S307 - our own workflow text, syntax checked above
+    return bool(_eval_node(ast.parse(python, mode="eval").body, _Context(github)))
 
 
 def run_step(script: str, tmp_path: Path, env: dict[str, str], stubs: dict[str, str]) -> dict[str, str]:

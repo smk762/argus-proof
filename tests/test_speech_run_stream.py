@@ -181,3 +181,28 @@ def test_an_image_body_without_modality_is_still_an_image_run(speech: dict) -> N
 def test_the_read_only_mode_refuses_a_speech_run(tmp_path: Path) -> None:
     client = TestClient(create_app(reports_dir=str(tmp_path), read_only=True))
     assert client.post("/run/stream", json=BODY).status_code == 403
+
+
+def test_speech_request_rejects_path_components_and_symlink_escape(speech: dict, tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    from argus_proof.server.app import SpeechRunRequest
+
+    for bad in (
+        {"export": "../etc"},
+        {"export": "/etc"},
+        {"references": "../other"},
+        {"references": "a/b"},
+    ):
+        with pytest.raises(ValidationError):
+            SpeechRunRequest.model_validate({**BODY, **bad})
+
+    outside = tmp_path / "outside"
+    _export(outside, [_row("z1.wav", split="held_out", speaker="zoe", cluster="spk_99")])
+    (tmp_path / "exports" / "escape").symlink_to(outside)
+
+    for field in ("export", "references"):
+        resp = speech["client"].post("/run/stream", json={**BODY, field: "escape"})
+        assert resp.status_code == 400
+        assert "invalid export" in resp.json()["detail"]
+    assert speech["echo"].requests == []

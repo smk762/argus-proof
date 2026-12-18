@@ -147,3 +147,12 @@ def test_a_ref_that_matches_dev_or_a_tag_only_ignoring_case_is_refused(tmp_path:
 @pytest.mark.parametrize("ref", ["refs/heads/dev", "refs/tags/v1.2.3"])
 def test_the_exact_ref_check_lets_dev_and_release_tags_deploy(tmp_path: Path, ref: str) -> None:
     assert run_step(_exact_ref_step()["run"], tmp_path, {"GITHUB_REF": ref}, {}) == {}
+
+
+def test_condition_rejects_disallowed_syntax_without_backtracking() -> None:
+    import time
+
+    t0 = time.perf_counter()
+    with pytest.raises(AssertionError):
+        condition(" " * 25 + "@", {})
+    assert time.perf_counter() - t0 < 0.2

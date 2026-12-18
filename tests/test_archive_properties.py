@@ -95,20 +95,25 @@ def _check(dest: Path | None, run_dir: Path, outside: Path) -> None:
         return
     assert _settles_inside(dest, run_dir), dest
     before_outside, before_run = _files(outside), _files(run_dir)
+    # The write and the assertions share one cleanup. A write that follows a link out of the run, or that
+    # raises after creating a file, must not leave that file behind for the next example.
     try:
-        existed = dest.exists()
-        if not existed:
-            dest.write_bytes(MARKER)  # what a restore does with the answer
-    except FileNotFoundError:
-        existed = True  # nothing was written: the folder it names is not there
-    # Any other OSError fails the test: a path the OS cannot follow (a looping link, a file used as a
-    # directory) has to be refused, not handed to a write that raises.
-    try:
+        try:
+            if not dest.exists():
+                dest.write_bytes(MARKER)  # what a restore does with the answer
+        except FileNotFoundError:
+            pass  # nothing was written: the folder it names is not there
+        # Any other OSError fails the test: a path the OS cannot follow (a looping link, a file used as a
+        # directory) has to be refused, not handed to a write that raises.
         assert _files(outside) == before_outside
         assert not list(outside.iterdir())
     finally:
-        if not existed:
-            for path in _files(run_dir) - before_run:
+        spilled = os.path.realpath(dest)
+        fresh = (_files(outside) - before_outside) | (_files(run_dir) - before_run)
+        if os.path.isfile(spilled) and spilled not in before_outside and spilled not in before_run:
+            fresh.add(spilled)
+        for path in fresh:
+            if os.path.lexists(path):
                 os.unlink(path)
 
 
@@ -271,3 +276,26 @@ def test_an_entry_without_a_file_suffix_names_its_image_from_the_report_ids(imag
     assert _entry_image_id(image_id, {}, known) == want
     if split not in known:
         assert _entry_image_id(image_id, {}, {image_id: True}) == image_id
+
+
+def test_a_write_that_raises_does_not_leave_a_file_outside_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A short write that already created a file outside the run must not leave it there."""
+    run_dir, outside = tmp_path / "run", tmp_path / "outside"
+    run_dir.mkdir()
+    outside.mkdir()
+    dest = run_dir / "new.png"
+
+    def spill(self: Path, data: bytes) -> None:
+        fd = os.open(outside / "ghost", os.O_CREAT | os.O_WRONLY, 0o644)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        raise OSError("short write")
+
+    monkeypatch.setattr(Path, "write_bytes", spill)
+    with pytest.raises(OSError, match="short write"):
+        _check(dest, run_dir, outside)
+    assert list(outside.iterdir()) == []

@@ -470,13 +470,19 @@ def test_a_failed_recheck_does_not_hand_over_the_earlier_rating(nudenet_url: str
 
 
 def test_the_fake_server_answers_an_unknown_upload_with_500_not_a_dropped_connection(nudenet_url: str) -> None:
-    import urllib.error
-    import urllib.request
+    import http.client
+    from urllib.parse import urlsplit
 
+    parsed = urlsplit(nudenet_url)
     body = b'Content-Disposition: form-data; name="f"; filename="unknown.png"\r\n\r\nfake'
-    with pytest.raises(urllib.error.HTTPError) as caught:
-        urllib.request.urlopen(urllib.request.Request(f"{nudenet_url}/infer", data=body, method="POST"), timeout=5)
-    assert caught.value.code == 500
+    conn = http.client.HTTPConnection(parsed.hostname or "127.0.0.1", parsed.port, timeout=5)
+    try:
+        conn.request("POST", "/infer", body=body)
+        resp = conn.getresponse()
+        resp.read()
+    finally:
+        conn.close()
+    assert resp.status == 500
 
 
 @pytest.mark.parametrize("raw", ["inf", "Infinity", "1e400", "-inf", "nan", "0", "-3", "soon"])
