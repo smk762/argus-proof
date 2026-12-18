@@ -1105,3 +1105,23 @@ def test_the_readme_health_example_matches_the_server(tmp_path) -> None:  # noqa
     assert shown == body["capabilities"]
     for key in ("read_only", "devmode"):
         assert f'"{key}":{json.dumps(body[key])}' in example, key
+
+
+def test_run_stream_symlink_export_outside_root_400(tmp_path) -> None:  # noqa: ANN001
+    exports = tmp_path / "exports"
+    outside = tmp_path / "outside"
+    exports.mkdir()
+    outside.mkdir()
+    (outside / "caption.txt").write_text("portrait", encoding="utf-8")
+    (exports / "escape").symlink_to(outside)
+    client = TestClient(
+        create_app(
+            open_without_token=True,
+            reports_dir=str(tmp_path / "reports"),
+            runs_dir=str(tmp_path / "runs"),
+            exports_dir=str(exports),
+        )
+    )
+    resp = client.post("/run/stream", json={"lora": "l", "base_checkpoint": "c", "export": "escape"})
+    assert resp.status_code == 400
+    assert "invalid export" in resp.json()["detail"]

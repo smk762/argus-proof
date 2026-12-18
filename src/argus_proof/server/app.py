@@ -73,13 +73,13 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-proof[server]") from exc
 
-from argus_cortex.fs import PathRefused, safe_name
+from argus_cortex.fs import PathRefused, safe_join, safe_name
 from argus_cortex.gpu import aregistered
 from argus_cortex.peers import peer_token_env
 from argus_cortex.server import WriteGuard, api_token, api_token_required, constant_refuse, cross_site_refuse, env_flag
 from argus_cortex.service import install_health
 from argus_cortex.taxonomy import TargetCategory
-from pydantic import BaseModel, Discriminator, Field, Tag, field_validator, model_validator
+from pydantic import BaseModel, Discriminator, Field, Tag, ValidationInfo, field_validator, model_validator
 
 from argus_proof import __version__, gpu
 from argus_proof.models import (
@@ -293,6 +293,14 @@ class SpeechRunRequest(BaseModel):
     seeds: list[int] = Field(default_factory=lambda: [1, 2, 3], min_length=1, max_length=MAX_RUN_SEEDS)
     run_id: str | None = None
     training_run_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("export", "references")
+    @classmethod
+    def _safe_export_name(cls, v: str, info: ValidationInfo) -> str:
+        try:
+            return safe_name(v, label=info.field_name or "export")
+        except PathRefused as exc:
+            raise ValueError(str(exc)) from exc
 
 
 def _modality(body: Any) -> str:
@@ -532,7 +540,10 @@ def create_app(
         root = _exports_root()
         if root is None:
             raise HTTPException(status_code=503, detail=f"no exports directory configured — set {ENV_EXPORTS_DIR}")
-        path = root / name
+        try:
+            path = safe_join(root, name, label="export name")
+        except PathRefused as exc:
+            raise HTTPException(status_code=400, detail=f"invalid export name {name!r}") from exc
         if not path.is_dir():
             raise HTTPException(status_code=404, detail=f"no export named {name!r}")
         return path

@@ -78,16 +78,22 @@ def _start(tmp_path: Path, drain_s: float) -> tuple[subprocess.Popen, str]:
     port = _free_port()
     env = {k: v for k, v in os.environ.items() if k not in ("ARGUS_PROOF_READ_ONLY", "ARGUS_GPU_BROKER_URL")}
     env |= {"ARGUS_PROOF_REPORTS_DIR": str(tmp_path / "reports"), "ARGUS_PROOF_RUNS_DIR": str(tmp_path / "runs")}
-    proc = subprocess.Popen(  # noqa: S603 - our own interpreter on our own script
-        [sys.executable, str(script), str(TESTS), str(tmp_path), str(drain_s), str(port), str(GRACE_S)],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
+    # A pipe fills and then blocks the server on write. A file does not, so the drain timing stays the server's.
+    log_path = tmp_path / "server.log"
+    log_file = log_path.open("w", buffering=1, encoding="utf-8")
+    try:
+        proc = subprocess.Popen(  # noqa: S603 - our own interpreter on our own script
+            [sys.executable, str(script), str(TESTS), str(tmp_path), str(drain_s), str(port), str(GRACE_S)],
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+        )
+    finally:
+        log_file.close()
     base = f"http://127.0.0.1:{port}"
 
     def up() -> bool:
-        assert proc.poll() is None, proc.stdout.read().decode() if proc.stdout else "server exited"
+        assert proc.poll() is None, log_path.read_text(encoding="utf-8") or "server exited"
         try:
             return httpx.get(f"{base}/health?checks=0", timeout=1).status_code == 200
         except httpx.HTTPError:
