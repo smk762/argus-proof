@@ -210,7 +210,9 @@ def _copied_to(stage: Stage) -> set[str]:
         *sources, dest = ins.operands
         target = ins.expand(dest)
         if target is None:
-            continue
+            # An unresolved destination is not "copied nowhere": the check cannot see where it landed
+            # (audit pack-argus-proof-9079e9a480).
+            raise ValueError(f"COPY/ADD destination {dest!r} could not be expanded: {ins}")
         resolved = posixpath.normpath(posixpath.join(ins.workdir, target))
         is_dir = target.endswith("/") or target in (".", "./") or resolved == ins.workdir or len(sources) > 1
         landed.update(posixpath.join(resolved, posixpath.basename(src.rstrip("/"))) for src in sources if is_dir)
@@ -424,9 +426,75 @@ def _useradd(args: list[str]) -> tuple[str | None, list[str]] | None:
     return uid, operands
 
 
+def _paren_body(run: str, start: int) -> tuple[str, int]:
+    """The text inside a ``$(`` whose body starts at *start*, and the index just after its closing paren."""
+    depth, i, n, quote = 1, start, len(run), ""
+    while i < n:
+        char = run[i]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if char == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if char == "'" and not quote:
+            quote, i = "'", i + 1
+            continue
+        if char == '"':
+            quote, i = ("", i + 1) if quote == '"' else ('"', i + 1)
+            continue
+        if not quote and char == "(":
+            depth += 1
+        elif not quote and char == ")":
+            depth -= 1
+            if depth == 0:
+                return run[start:i], i + 1
+        i += 1
+    raise ValueError(f"unparseable RUN line: {run!r}")
+
+
+def _command_substitutions(run: str) -> list[str]:
+    """Bodies of ``$(...)`` and backticks the shell executes. Single quotes hide them. An unclosed one raises, so a
+    guard cannot treat the line as having no commands."""
+    bodies: list[str] = []
+    i, n, quote = 0, len(run), ""
+    while i < n:
+        char = run[i]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if char == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if char == "'" and not quote:
+            quote, i = "'", i + 1
+            continue
+        if char == '"':
+            quote, i = ("", i + 1) if quote == '"' else ('"', i + 1)
+            continue
+        if char == "`":
+            end = run.find("`", i + 1)
+            if end < 0:
+                raise ValueError(f"unparseable RUN line: {run!r}")
+            bodies.append(run[i + 1 : end])
+            i = end + 1
+            continue
+        if char == "$" and i + 1 < n and run[i + 1] == "(":
+            body, i = _paren_body(run, i + 2)
+            bodies.append(body)
+            continue
+        i += 1
+    return bodies
+
+
 def _commands(run: str) -> list[list[str]]:
     """The simple commands of a RUN's shell line, split at ``&&``, ``||``, ``;``, ``|`` and the like, quoting honoured
-    (a ``useradd`` inside an ``echo "…"`` is not a command). An unparseable line has none."""
+    (a ``useradd`` inside an ``echo '…'`` is not a command). ``$(...)`` and backticks are commands too, including
+    inside double quotes, because the shell runs them (audit pack-argus-proof-f6f343174d). An unparseable line raises
+    rather than looking like it ran nothing (audit pack-argus-proof-ef9259fee7)."""
+    nested = [command for body in _command_substitutions(run) for command in _commands(body)]
     lexer = shlex.shlex(run, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     commands: list[list[str]] = [[]]
@@ -436,9 +504,9 @@ def _commands(run: str) -> list[list[str]]:
                 commands.append([])
             else:
                 commands[-1].append(token)
-    except ValueError:
-        return []
-    return [c for c in commands if c]
+    except ValueError as exc:
+        raise ValueError(f"unparseable RUN line: {run!r}") from exc
+    return [c for c in commands if c] + nested
 
 
 def _creates_uid_1000(command: list[str], name: str) -> bool:
@@ -468,7 +536,11 @@ def _final_stage_user_problem(text: str) -> str | None:  # nosemgrep: dockerfile
     if name in {"root", "0"}:
         return f"the final stage's USER is {user}"
     runs = [ins for ins in final if ins.keyword == "RUN"]
-    if not any(_creates_uid_1000(command, name) for ins in runs for command in _commands(ins.command)):
+    try:
+        created = any(_creates_uid_1000(command, name) for ins in runs for command in _commands(ins.command))
+    except ValueError as exc:
+        return str(exc)
+    if not created:
         return f"no RUN in the final stage creates {user} with uid 1000"
     return None
 
@@ -515,6 +587,29 @@ def test_a_root_runtime_user_is_caught_however_it_is_spelled() -> None:
         "FROM python:3.11-slim\nARG WHO=proof\nRUN useradd --uid 1000 proof\nUSER ${WHO}\n",
     ):
         assert _final_stage_user_problem(good) is None, good
+
+
+def test_an_unparseable_run_line_is_a_failure_not_an_empty_command_list() -> None:
+    with pytest.raises(ValueError, match="unparseable"):
+        _commands('useradd --uid 1000 proof; echo "')
+
+
+def test_a_useradd_inside_a_command_substitution_is_seen() -> None:
+    for run in (
+        'echo "$(useradd --uid 1000 proof)"',
+        "echo `useradd --uid 1000 proof`",
+        "echo $(useradd --uid 1000 proof)",
+    ):
+        assert any(_creates_uid_1000(command, "proof") for command in _commands(run)), run
+    # Single quotes suppress the substitution, so this echo does not create the user.
+    quoted = "echo '$(useradd --uid 1000 proof)'"
+    assert not any(_creates_uid_1000(command, "proof") for command in _commands(quoted))
+
+
+def test_an_unexpanded_copy_destination_is_not_treated_as_copying_nothing() -> None:
+    text = "FROM python:3.12-slim\nCOPY secret $NOWHERE\n"
+    with pytest.raises(ValueError, match="could not be expanded"):
+        _copied_to(stages(text)[-1])
 
 
 def _missing_citations(text: str) -> list[str]:
