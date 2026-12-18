@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
 ### Security
 
 - **Breaking, for operators: every write route needs `ARGUS_PROOF_API_TOKEN` on a server that isn't bound to
@@ -684,7 +686,8 @@ First release: the MVP evaluation pipeline for trained LoRAs.
   `/run/stream`, report/HITL/refine endpoints, and model and export listings.
 - Container image `ghcr.io/smk762/argus-proof`.
 
-[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/smk762/argus-proof/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/smk762/argus-proof/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/smk762/argus-proof/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/smk762/argus-proof/compare/v0.7.0...v0.7.1
