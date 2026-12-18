@@ -367,3 +367,14 @@ def test_an_upload_filename_is_echoed_never_used_as_a_path(
     assert resp.json()["images"][0]["filename"] == name
     assert embedder.embedded[-1] == "0.png"  # scored from the temp dir by index
     assert not (tmp_path.parent / f"{tmp_path.name}-evil.png").exists()
+
+
+def test_score_refuses_symlink_export_outside_root(dirs: dict[str, Path], client: TestClient, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    (outside / "references").mkdir(parents=True)
+    (outside / "references" / "ref.png").write_bytes(png(RED))
+    (dirs["exports"] / "escape").symlink_to(outside)
+
+    resp = post(client, {"export": "escape", "scorers": ["likeness"]}, ("t.png", png(RED)))
+    assert resp.status_code == 400
+    assert "invalid export" in resp.json()["detail"]
