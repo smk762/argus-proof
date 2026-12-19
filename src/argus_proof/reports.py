@@ -25,6 +25,7 @@ try:  # POSIX file locking for read-modify-write updates (issue #34).
 except ImportError:  # pragma: no cover - non-POSIX dev machines lose locking, nothing else
     fcntl = None  # type: ignore[assignment]
 
+from argus_cortex.fs import PathRefused, safe_join
 from pydantic import BaseModel, Field
 
 from argus_proof.models import EvalReport, GateConfig, ProofError, RejectReason, ReportSummary
@@ -234,7 +235,10 @@ class ReportStore:
             yield
             return
         self.root.mkdir(parents=True, exist_ok=True)
-        lock_path = self.root / f".{run_id}.lock"
+        try:
+            lock_path = safe_join(self.root, f".{run_id}.lock", label="run_id")
+        except PathRefused as exc:
+            raise ProofError(f"invalid run_id {run_id!r}") from exc
         with open(lock_path, "w", encoding="utf-8") as fh:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             try:

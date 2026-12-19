@@ -227,10 +227,24 @@ def _copied_to(stage: Stage) -> set[str]:
         resolved = posixpath.normpath(posixpath.join(ins.workdir, target))
         is_dir = target.endswith("/") or target in (".", "./") or resolved == ins.workdir or len(sources) > 1
         if is_dir:
-            landed.update(posixpath.normpath(posixpath.join(resolved, _copy_source_name(src))) for src in sources)
+            for src in sources:
+                # Docker copies a directory's contents into the destination, not the directory under its own name
+                # (audit pack-argus-proof-2e69897a82). A file source still lands as dest/basename.
+                if _copy_source_is_dir(src):
+                    landed.add(resolved)
+                else:
+                    landed.add(posixpath.normpath(posixpath.join(resolved, _copy_source_name(src))))
         else:
             landed.add(resolved)
     return landed
+
+
+def _copy_source_is_dir(src: str) -> bool:
+    """Whether COPY/ADD treats *src* as a directory: a trailing slash, ``.`` / ``..``, or a directory in the tree."""
+    trimmed = src.rstrip("/")
+    if src.endswith("/") or trimmed in {".", "..", ""} or src in {".", "./"}:
+        return True
+    return (ROOT / trimmed).is_dir()
 
 
 def test_the_manifest_is_found_however_its_copy_is_spelled() -> None:
@@ -262,6 +276,9 @@ def test_copied_to_normalizes_dot_and_dotdot_sources() -> None:
     assert _copied_to(stages(head + "COPY src/.. /app/\n")[-1]) == {"/app"}
     # `..` elsewhere in the source is normalized to the real basename; it does not change the destination.
     assert _copied_to(stages(head + "COPY src/../gpu-tenant.yaml /app/\n")[-1]) == {"/app/gpu-tenant.yaml"}
+    # A directory source copies its contents into the destination, not the directory under its own name.
+    assert _copied_to(stages(head + "COPY config/ /app/\n")[-1]) == {"/app"}
+    assert _copied_to(stages(head + "COPY tests/ /app/\n")[-1]) == {"/app"}
 
 
 # Every image a stage may start FROM, by repository (tag and digest stripped): code only.
@@ -545,6 +562,44 @@ def _command_substitutions(run: str) -> list[str]:
     return bodies
 
 
+def _strip_shell_comments(text: str) -> str:
+    """Drop shell comments (``#`` at the start of a word, outside quotes) and keep the newline that ends them.
+
+    shlex's default commenters eat that newline, so a later command on the next line is glued on or dropped
+    (audit pack-argus-proof-80db56a08f). A ``#`` mid-word, as in a URL fragment, is not a comment.
+    """
+    out: list[str] = []
+    i, n, quote = 0, len(text), ""
+    while i < n:
+        char = text[i]
+        if quote == "'":
+            out.append(char)
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if char == "\\" and i + 1 < n:
+            out.append(char)
+            out.append(text[i + 1])
+            i += 2
+            continue
+        if char == "'" and not quote:
+            quote, i = "'", i + 1
+            out.append(char)
+            continue
+        if char == '"':
+            quote, i = ("" if quote == '"' else '"'), i + 1
+            out.append(char)
+            continue
+        at_word_start = i == 0 or text[i - 1] in " \t\r\n;&|()<>"
+        if not quote and char == "#" and at_word_start:
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
 def _commands(run: str) -> list[list[str]]:
     """The simple commands of a RUN's shell line, split at newlines, ``&&``, ``||``, ``;``, ``|`` and the like,
     quoting honoured (a ``useradd`` inside an ``echo '…'`` is not a command). ``$(...)`` and backticks are commands
@@ -552,9 +607,11 @@ def _commands(run: str) -> list[list[str]]:
     unparseable line raises rather than looking like it ran nothing (audit pack-argus-proof-ef9259fee7)."""
     text = _join_shell_continuations(run)
     nested = [command for body in _command_substitutions(text) for command in _commands(body)]
+    text = _strip_shell_comments(text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
+    lexer.commenters = ""
     commands: list[list[str]] = [[]]
     try:
         for token in lexer:
@@ -662,6 +719,20 @@ def test_commands_splits_multiline_run_scripts() -> None:
         ["mkdir", "/x"],
     ]
     assert _commands("useradd \\\n  --uid 1000 proof") == [["useradd", "--uid", "1000", "proof"]]
+    # A trailing comment must not eat the newline, or the next command is glued on or dropped.
+    assert _commands("apt-get install -y curl # deps\nuseradd --uid 1000 proof") == [
+        ["apt-get", "install", "-y", "curl"],
+        ["useradd", "--uid", "1000", "proof"],
+    ]
+    # A mid-word # is not a comment: the rest of the line, including a later command, still counts.
+    assert _commands("curl http://x/#frag && useradd --uid 1000 proof") == [
+        ["curl", "http://x/#frag"],
+        ["useradd", "--uid", "1000", "proof"],
+    ]
+    assert _commands("sed s#a#b# f && useradd --uid 1000 proof") == [
+        ["sed", "s#a#b#", "f"],
+        ["useradd", "--uid", "1000", "proof"],
+    ]
 
 
 def test_numeric_user_1000_is_accepted_when_useradd_pins_uid_1000() -> None:

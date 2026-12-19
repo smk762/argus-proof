@@ -259,13 +259,7 @@ export function hasCspMeta(html) {
     if (rawName.toLowerCase() !== "meta") continue;
     const attrs = attributes(rest);
     if ((attrs.get("http-equiv") ?? "").trim().toLowerCase() !== "content-security-policy") continue;
-    const directives = new Map(
-      (attrs.get("content") ?? "")
-        .split(";")
-        .map((d) => d.trim().split(/\s+/))
-        .filter(([name]) => name)
-        .map(([name, ...sources]) => [name.toLowerCase(), sources]),
-    );
+    const directives = directiveMap(attrs.get("content") ?? "");
     if (
       directives.has("default-src") &&
       (directives.get("script-src") ?? []).some((src) => src.startsWith("'sha256-")) &&
@@ -276,6 +270,18 @@ export function hasCspMeta(html) {
   return false;
 }
 
+/** CSP directives by name. A browser keeps the first occurrence of a repeated name and ignores the rest. */
+function directiveMap(content) {
+  const map = new Map();
+  for (const part of content.split(";")) {
+    const [name, ...sources] = part.trim().split(/\s+/);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!map.has(key)) map.set(key, sources);
+  }
+  return map;
+}
+
 /** The directives of the first CSP `<meta>` in *html*'s `<head>` (names lower-cased), or null when it has none. */
 function cspDirectives(html) {
   const head = /<head\b[^>]*>([\s\S]*?)<\/head\s*>/i.exec(html.replace(/<!--[\s\S]*?-->/g, ""))?.[1] ?? "";
@@ -283,13 +289,7 @@ function cspDirectives(html) {
     if (rawName.toLowerCase() !== "meta") continue;
     const attrs = attributes(rest);
     if ((attrs.get("http-equiv") ?? "").trim().toLowerCase() !== "content-security-policy") continue;
-    return new Map(
-      (attrs.get("content") ?? "")
-        .split(";")
-        .map((d) => d.trim().split(/\s+/))
-        .filter(([name]) => name)
-        .map(([name, ...sources]) => [name.toLowerCase(), sources]),
-    );
+    return directiveMap(attrs.get("content") ?? "");
   }
   return null;
 }

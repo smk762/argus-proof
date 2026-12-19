@@ -12,6 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The README compose snippet mounts the suite settings directory.** A compose file that runs proof now mounts
   `/etc/argus` read-only and joins gid 8120, matching the other services (argus-cortex#209). The old single-file
   bind of `~/.config/argus/suite.env` is gone: a non-root image cannot read a file that belongs to another user.
+- **`.env.example` leaves `A1111_BASE_URL`, `PROOF_REMOTE_URL` and `PROOF_REMOTE_API_KEY` commented.** A copied
+  file no longer pins the A1111 backend to localhost, and filling in only the remote key cannot send it to the
+  placeholder host.
+- Wire 1.20's `PoseComparison.close_excess` narrowing is labelled breaking on the wire version line, matching the
+  0.9.0 notes: a reader built against 1.12–1.19 that accepted a negative value now treats a reply outside `[0, 1]`
+  as "not checked".
+
+### Fixed
+
+- Archive: restoring a pending image writes a temp file and `os.replace`s it into place, and an existing file is
+  kept only when it already matches the zip member, so a truncated leftover is repaired.
+- `/run/stream`: the run id is claimed on the event loop after the export reads, and released if the request is
+  cancelled or `run_logs.open` fails before the worker starts.
+- `GET /models` walks the model trees in the threadpool.
+- Report lock files are joined under the reports root with `safe_join`.
 
 ## [0.10.0] - 2026-12-18
 

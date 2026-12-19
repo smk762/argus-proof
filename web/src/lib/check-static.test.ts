@@ -295,8 +295,24 @@ describe("check-static", () => {
   });
 
   it("refuses a CSS escape in a style attribute and a <style> block", () => {
-    expect(check(String.raw`<div style="background:url(\68ttps://cdn.example/a.webp)"></div>`)).toMatchObject({ ok: false });
-    expect(check(String.raw`<style>@import "\2f\2f cdn.example/a.css";</style>`)).toMatchObject({ ok: false });
+    // A policy that lets inline styles apply, so the refusal is the foreign load, not the CSP's style ban.
+    const page = (body: string) => ({
+      "index.html": `<html><head><meta http-equiv="Content-Security-Policy" content="${POLICY}; style-src 'self' 'unsafe-inline'"/></head><body>${body}</body></html>`,
+    });
+    const attr = check("", page(String.raw`<div style="background:url(\68ttps://cdn.example/a.webp)"></div>`));
+    expect(attr.ok).toBe(false);
+    expect(attr.output).toContain("loads from another origin");
+    const block = check("", page(String.raw`<style>@import "\2f\2f cdn.example/a.css";</style>`));
+    expect(block.ok).toBe(false);
+    expect(block.output).toContain("loads from another origin");
+  });
+
+  it("reads the first of a repeated CSP directive, as the browser does", () => {
+    const policy = `default-src *; connect-src *; script-src 'sha256-AAAA'; default-src 'self'; connect-src 'self'`;
+    const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head><body></body></html>`;
+    const { ok, output } = check("", { "other.html": page });
+    expect(ok).toBe(false);
+    expect(output).toContain("other.html has no CSP <meta>");
   });
 
   it("passes CSS escapes that stay on this origin", () => {

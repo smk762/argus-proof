@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 import yaml
-from workflowharness import WORKFLOWS, load, run_step, workflow_files
+from workflowharness import WORKFLOWS, condition, load, run_step, workflow_files
+
+
+def test_string_comparisons_ignore_case_as_github_does() -> None:
+    github = {"event_name": "Push", "ref": "refs/heads/Dev", "repository": "smk762/argus-proof", "event": {}}
+    assert condition("github.event_name == 'push'", github) is True
+    assert condition("github.ref == 'refs/heads/dev'", github) is True
+    assert condition("github.ref != 'refs/heads/main'", github) is True
 
 
 def test_both_workflow_extensions_are_checked(tmp_path: Path) -> None:
