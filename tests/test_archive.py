@@ -286,6 +286,17 @@ def test_a_zip_member_that_escapes_the_run_dir_is_not_written_there(tmp_path: Pa
     assert (run_dir / "abs.png").read_bytes() == payload
 
 
+def test_rearchive_repairs_a_truncated_restore(tmp_path: Path) -> None:
+    """A leftover partial file at the restore path is replaced with the zip member, not kept as done."""
+    images = gen_images(tmp_path, [1, 2])
+    archive_run(tmp_path, images, report([image_scores(1, True), image_scores(2, True)]), manifest())
+    dest = tmp_path / "run-1-2.png"
+    dest.write_bytes(b"trunc")  # a crash mid-write left a short file where the pending image belongs
+
+    archive_run(tmp_path, images, report([image_scores(1, True), image_scores(2, None)]), manifest())
+    assert dest.read_bytes() == b"fake-png-bytes"
+
+
 def test_rearchive_restores_an_image_sent_back_to_pending(tmp_path: Path) -> None:
     images = gen_images(tmp_path, [1, 2])
     archive_run(tmp_path, images, report([image_scores(1, True), image_scores(2, True)]), manifest())

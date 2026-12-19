@@ -102,10 +102,11 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 #      suggestive, explicit), recorded beside the safety metric and never gated on:
 #      ImageScores.content_rating, ScoredImage.content_rating, and
 #      AggregateScores.content_ratings, the count of rated images per rating.
-# 1.20: PoseComparison.close_excess is back in [0, 1], reverting 1.12's widening. puppet clamps it
+# 1.20: breaking — PoseComparison.close_excess is back in [0, 1], reverting 1.12's widening. puppet clamps it
 #      (max(0, close_share - baseline)) and argus-cortex's pose_wire, the contract, makes it a Unit, so a negative
 #      value never arrived; proof now validates puppet's /compare reply with that model (#217). Every value proof
-#      has written fits, so no stored report changes.
+#      has written fits, so no stored report changes. A reader built against 1.12–1.19 that accepted a negative
+#      value now sees a reply outside [0, 1] as "not checked".
 # 1.21: additive — EvalReport.leak (LeakReport, with LeakMatch and LeakCluster): the training-face leak check, each
 #      output face's nearest training identity by ArcFace cosine (#122). AcceptanceThresholds.max_leak gates its
 #      worst output (off by default; run-level code face_leak), and RunScorerName gains "leak".

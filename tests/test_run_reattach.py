@@ -289,6 +289,41 @@ def test_a_new_run_replaces_a_finished_log_of_the_same_id() -> None:
     assert new is not old and logs.get("r") is new
 
 
+def test_a_refused_log_open_releases_the_run_claim(app, backend) -> None:  # noqa: ANN001
+    """An unfinished empty log is not reattachable, so a new run can claim the id; open() then refuses.
+    That refusal must not leave the id in active_runs."""
+    app.state.run_logs.open("held")
+    client = TestClient(app, raise_server_exceptions=False)
+    payload = {**PAYLOAD, "run_id": "held"}
+    first = client.post("/run/stream", json=payload)
+    assert first.status_code == 500
+    second = client.post("/run/stream", json=payload)
+    assert second.status_code != 409
+
+
+def test_cancel_after_input_reads_does_not_leak_the_run_claim(app, backend, monkeypatch) -> None:  # noqa: ANN001
+    """If the request is cancelled after the export reads return, the id must not stay claimed."""
+    from fastapi.concurrency import run_in_threadpool as real_pool
+
+    calls = {"n": 0}
+
+    async def cancel_after_first(fn, *args, **kwargs):  # noqa: ANN001, ANN202
+        result = await real_pool(fn, *args, **kwargs)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise asyncio.CancelledError
+        return result
+
+    monkeypatch.setattr("argus_proof.server.app.run_in_threadpool", cancel_after_first)
+    client = TestClient(app, raise_server_exceptions=False)
+    payload = {**PAYLOAD, "run_id": "cancel-me"}
+    first = client.post("/run/stream", json=payload)
+    assert first.status_code != 200
+    monkeypatch.setattr("argus_proof.server.app.run_in_threadpool", real_pool)
+    again = client.post("/run/stream", json=payload)
+    assert again.status_code == 200
+
+
 def test_open_refuses_to_replace_a_running_log() -> None:
     logs = RunLogs(clock=lambda: 0.0)
     empty = logs.open("empty")

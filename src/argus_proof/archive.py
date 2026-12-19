@@ -264,8 +264,20 @@ def _restore_pending(
     if dest is None:
         logger.warning("archive.skip_restore_outside_run_dir", run_id=run_id, filename=info.filename)
         return
-    if not dest.exists():
-        dest.write_bytes(_read_zip_member(zf, info))
+    data = _read_zip_member(zf, info)
+    # An existing file is kept only when it already holds the archive member. A truncated leftover from a
+    # crash mid-write used to skip the restore forever, because existence alone counted as done.
+    if dest.is_file() and dest.read_bytes() == data:
+        logger.info("archive.restore_pending", run_id=run_id, image=dest.name)
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.name}.restore.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, dest)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     logger.info("archive.restore_pending", run_id=run_id, image=dest.name)
 
 

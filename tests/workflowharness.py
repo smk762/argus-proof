@@ -67,9 +67,13 @@ def _eval_node(node: ast.AST, ctx: _Context) -> Any:
         for op, comparator in zip(node.ops, node.comparators, strict=True):
             right = _eval_node(comparator, ctx)
             if isinstance(op, ast.Eq):
-                ok = left == right
+                ok = (
+                    left.lower() == right.lower() if isinstance(left, str) and isinstance(right, str) else left == right
+                )
             elif isinstance(op, ast.NotEq):
-                ok = left != right
+                ok = (
+                    left.lower() != right.lower() if isinstance(left, str) and isinstance(right, str) else left != right
+                )
             else:
                 raise AssertionError(f"unsupported comparison: {ast.dump(op)}")
             if not ok:

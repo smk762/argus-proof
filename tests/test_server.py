@@ -475,6 +475,14 @@ def test_list_exports_unconfigured_is_empty(report_client: TestClient, monkeypat
     assert report_client.get("/exports").json() == {"exports": []}
 
 
+def test_list_models_runs_off_the_event_loop(tmp_path) -> None:  # noqa: ANN001
+    import inspect
+
+    app = create_app(open_without_token=True, reports_dir=str(tmp_path))
+    route = next(r for r in app.routes if getattr(r, "path", None) == "/models")
+    assert not inspect.iscoroutinefunction(route.endpoint)
+
+
 def test_list_models(monkeypatch, tmp_path, report_client: TestClient) -> None:  # noqa: ANN001
     (tmp_path / "checkpoints" / "sdxl").mkdir(parents=True)
     (tmp_path / "checkpoints" / "sdxl" / "base.safetensors").write_bytes(b"x")

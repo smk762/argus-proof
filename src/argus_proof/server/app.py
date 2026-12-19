@@ -599,10 +599,12 @@ def create_app(
         return {"exports": exports}
 
     @app.get("/models")
-    async def list_models() -> dict[str, list[str]]:
+    def list_models() -> dict[str, list[str]]:
         """Checkpoints + LoRAs under $PROOF_MODELS_DIR, named as the engine loads them
         (relative to each root's checkpoints/ / loras/ subdir — the ComfyUI layout;
-        PROOF_MODELS_DIR may list several roots separated by os.pathsep)."""
+        PROOF_MODELS_DIR may list several roots separated by os.pathsep). Walking those
+        trees is filesystem work, so this is a sync ``def`` and FastAPI runs it in the
+        threadpool, as ``list_exports`` and ``list_scorers`` already do."""
         from argus_proof.evaluate import models_roots
 
         result: dict[str, set[str]] = {"checkpoints": set(), "loras": set()}
@@ -653,7 +655,11 @@ def create_app(
         """
         from argus_proof.evaluate import EvaluateError
 
-        log = run_logs.open(run_id)
+        try:
+            log = run_logs.open(run_id)
+        except BaseException:
+            _release_run(run_id)  # the caller claimed the id; a refused open must not hold it until restart
+            raise
 
         def error_frame(message: str) -> dict:
             return ProgressEvent(run_id=run_id, type="error", message=message).model_dump(exclude_none=True)
@@ -695,9 +701,9 @@ def create_app(
         return _watch(run_id, log.follow())
 
     def _image_inputs(request: RunRequest) -> tuple[RunSpec, Path, list[Path]]:
-        """Resolve the export and claim the run.
+        """Resolve the export. The handler claims the run after this returns.
 
-        File I/O, so ``run_stream`` calls this in a threadpool and only then opens the stream on the loop.
+        File I/O, so ``run_stream`` calls this in a threadpool and only then claims the id and opens the stream.
         """
         from argus_proof.evaluate import EvaluateError, check_held_out, reference_images
         from argus_proof.grid import read_export_prompts
@@ -754,7 +760,6 @@ def create_app(
             training_run_id=request.training_run_id,
         )
         run_dir = _runs_root() / run_id
-        _claim_new_run(run_id, run_dir)  # 409 if this run_id is generating, being purged, or already has a run
         return spec, run_dir, references
 
     @app.post("/run/stream")
@@ -772,7 +777,15 @@ def create_app(
         a ``generated`` frame (#118).
         """
         if isinstance(request, SpeechRunRequest):
-            return _open_speech(await run_in_threadpool(_speech_inputs, request))
+            spec, run_dir, client, speaker_check = await run_in_threadpool(_speech_inputs, request)
+            # Claim on the loop, after the export reads: a cancel during those reads then holds no id, and a
+            # cancel or a refused log open before the worker starts still releases it.
+            _claim_new_run(spec.run_id, run_dir)
+            try:
+                return _open_speech((spec, run_dir, client, speaker_check))
+            except BaseException:
+                _release_run(spec.run_id)
+                raise
 
         from argus_proof.evaluate import backend_from_env, score_images
 
@@ -780,6 +793,7 @@ def create_app(
         spec, run_dir, references = await run_in_threadpool(_image_inputs, request)
 
         run_id = spec.run_id
+        _claim_new_run(run_id, run_dir)
 
         def body(emit: Callable[[dict], None], on_progress: Callable) -> None:
             backend = backend_from_env()
@@ -805,12 +819,17 @@ def create_app(
             store.save(report)
             emit(CompleteFrame(run_id=run_id, report=summarise_report(report)).model_dump(mode="json"))
 
-        return _stream_run(run_id, body)
+        try:
+            return _stream_run(run_id, body)
+        except BaseException:
+            _release_run(run_id)
+            raise
 
     def _speech_inputs(request: SpeechRunRequest) -> tuple[SpeechRunSpec, Path, Any, Any]:
-        """Read the speech exports and claim the run.
+        """Read the speech exports. The handler claims the run after this returns.
 
-        File I/O, so ``run_stream`` calls this in a threadpool. ``_open_speech`` then starts the stream on the loop.
+        File I/O, so ``run_stream`` calls this in a threadpool. The handler then claims the id and ``_open_speech``
+        starts the stream on the loop.
         """
         from argus_proof.backends.echo import EchoClient, EchoError
         from argus_proof.speech import (
@@ -863,7 +882,6 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         run_dir = _runs_root() / run_id
-        _claim_new_run(run_id, run_dir)  # 409 if this run_id is generating, being purged, or already has a run
         return spec, run_dir, client, speaker_check
 
     def _open_speech(prepared: tuple[SpeechRunSpec, Path, Any, Any]) -> StreamingResponse:
