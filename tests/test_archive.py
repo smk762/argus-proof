@@ -4,6 +4,8 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from argus_proof.archive import (
     PASSING_ZIP_NAME,
     REJECT_ARCHIVE_NAME,
@@ -17,6 +19,7 @@ from argus_proof.models import (
     ImageScores,
     MetricScores,
     ModelRef,
+    ProofError,
     RejectArchive,
     RejectReason,
     RunManifest,
@@ -293,3 +296,18 @@ def test_rearchive_restores_an_image_sent_back_to_pending(tmp_path: Path) -> Non
         assert zf.namelist() == ["run-1-1.png"]
     assert (tmp_path / "run-1-2.png").read_bytes() == b"fake-png-bytes"
     assert (again.n_passing, again.n_pending) == (1, 1)
+
+
+def test_rearchive_refuses_a_carried_member_bigger_than_the_cap(tmp_path: Path) -> None:
+    """A later archive copies a still-passing image back out of the zip. An inflated member must not be read whole."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    images = gen_images(run_dir, [1])
+    scores = [image_scores(1, True)]
+    archive_run(run_dir, images, report(scores), manifest())
+    zip_path = run_dir / PASSING_ZIP_NAME
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("run-1-1.png", b"\0" * (32 * 1024 * 1024 + 1))
+    with pytest.raises(ProofError, match="over"):
+        archive_run(run_dir, [], report(scores), manifest())
+    assert not zip_path.with_name(zip_path.name + ".tmp").exists()

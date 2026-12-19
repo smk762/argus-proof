@@ -36,6 +36,7 @@ import structlog
 from argus_proof.models import (
     EvalReport,
     GeneratedImage,
+    ProofError,
     RejectArchive,
     RejectRecord,
     RunManifest,
@@ -51,6 +52,10 @@ MANIFEST_NAME = "manifest.json"
 REPORT_NAME = "eval_report.json"
 PASSING_ZIP_NAME = "passing_images.zip"
 REJECT_ARCHIVE_NAME = "reject_archive.json"
+
+# One carried image. A member bigger than this is refused rather than read whole: the zip is
+# rebuilt from its own previous bytes, which a hand-edited archive can inflate without bound.
+MAX_ARCHIVE_MEMBER_BYTES = 32 * 1024 * 1024
 
 
 @dataclass
@@ -114,6 +119,21 @@ def _entry_image_id(
     return split
 
 
+def _read_zip_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """The member's bytes, refusing one larger than :data:`MAX_ARCHIVE_MEMBER_BYTES`.
+
+    The declared size stops a header that admits the bomb up front. The capped read stops a header that lies
+    small (or omits the size) while the inflated bytes run past the cap.
+    """
+    if info.file_size > MAX_ARCHIVE_MEMBER_BYTES:
+        raise ProofError(f"archive member {info.filename!r} is {info.file_size} bytes, over {MAX_ARCHIVE_MEMBER_BYTES}")
+    with zf.open(info) as member:
+        data = member.read(MAX_ARCHIVE_MEMBER_BYTES + 1)
+    if len(data) > MAX_ARCHIVE_MEMBER_BYTES:
+        raise ProofError(f"archive member {info.filename!r} is over {MAX_ARCHIVE_MEMBER_BYTES} bytes")
+    return data
+
+
 def _write_passing_zip(
     zip_path: Path,
     passing: list[GeneratedImage],
@@ -132,30 +152,34 @@ def _write_passing_zip(
     """
     tmp = zip_path.with_name(zip_path.name + ".tmp")
     written: set[str] = set()
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
-        if zip_path.is_file():
-            with zipfile.ZipFile(zip_path) as old:
-                for info in old.infolist():
-                    image_id = _entry_image_id(info.filename, by_id, verdict_by_id)
-                    verdict = verdict_by_id.get(image_id)
-                    if verdict is True:
-                        out.writestr(info, old.read(info))
-                        written.add(info.filename)
-                    elif verdict is None and image_id in verdict_by_id:
-                        _restore_pending(old, info, by_id.get(image_id), run_dir, run_id)
-                    else:
-                        logger.warning("archive.drop_stale_passing", run_id=run_id, image_id=image_id)
-        for img in passing:
-            src = Path(img.path)
-            arcname = _arcname(img)
-            if src.is_file() and arcname not in written:
-                out.write(src, arcname=arcname)
-                written.add(arcname)
-    if written:
-        os.replace(tmp, zip_path)
-    else:
-        tmp.unlink()
-        zip_path.unlink(missing_ok=True)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
+            if zip_path.is_file():
+                with zipfile.ZipFile(zip_path) as old:
+                    for info in old.infolist():
+                        image_id = _entry_image_id(info.filename, by_id, verdict_by_id)
+                        verdict = verdict_by_id.get(image_id)
+                        if verdict is True:
+                            out.writestr(info, _read_zip_member(old, info))
+                            written.add(info.filename)
+                        elif verdict is None and image_id in verdict_by_id:
+                            _restore_pending(old, info, by_id.get(image_id), run_dir, run_id)
+                        else:
+                            logger.warning("archive.drop_stale_passing", run_id=run_id, image_id=image_id)
+            for img in passing:
+                src = Path(img.path)
+                arcname = _arcname(img)
+                if src.is_file() and arcname not in written:
+                    out.write(src, arcname=arcname)
+                    written.add(arcname)
+        if written:
+            os.replace(tmp, zip_path)
+        else:
+            tmp.unlink()
+            zip_path.unlink(missing_ok=True)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 # Passes of ``resolve`` before a path that is still changing is refused.
@@ -241,7 +265,7 @@ def _restore_pending(
         logger.warning("archive.skip_restore_outside_run_dir", run_id=run_id, filename=info.filename)
         return
     if not dest.exists():
-        dest.write_bytes(zf.read(info))
+        dest.write_bytes(_read_zip_member(zf, info))
     logger.info("archive.restore_pending", run_id=run_id, image=dest.name)
 
 
