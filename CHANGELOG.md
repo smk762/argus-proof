@@ -178,7 +178,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mount along with every other GPU service's.
 - **Puppet's `/compare` reply is validated with argus-cortex's `pose_wire.PoseSetComparison`**, the contract, not a
   local copy (#217). `PoseComparison.close_excess` is back in `[0, 1]` (wire 1.20), reverting 1.12's widening: puppet
-  clamps it at 0, so a negative value never arrived. **Breaking, for consumers that built against wire 1.12 (proof
+  clamps it at 0 (`max(0, close_share - baseline_close_share)`, validated as a `Unit`) and has done so since it added
+  the field (argus-puppet 3a8020c, before proof 0.6.0), so a negative value never arrived. The 0.6.0 entry that
+  called a negative value "the healthy case" was wrong and now says so: a healthy run reads `0`. **Breaking, for consumers that built against wire 1.12 (proof
   0.6.0 to 0.9.0) and relied on a negative `close_excess`:** from wire 1.20 the field is never negative, and a reply
   outside `[0, 1]` leaves the comparison "not checked". No released proof version received a negative value from
   puppet, so the narrowing changes the contract, not any measured result. A reply outside the contract leaves the
@@ -360,15 +362,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `recommend` routes a pose collapse to **curator** (narrow training poses, or outputs matching their mix) or the
   **grid** (`RecommendConfig.min_pose_diversity`, `argus-proof recommend --min-pose-diversity`; off by default).
 - Wire `PROOF_VERSION` 1.10 (additive: `EvalReport.pose` and its models), then 1.11 (additive: the two pose
-  thresholds and `GateCheck.code`), then 1.12 (additive: `PoseComparison.close_excess` accepts `[-1, 1]`).
+  thresholds and `GateCheck.code`), then 1.12 (additive: `PoseComparison.close_excess` accepts `[-1, 1]`; reverted in 0.9.0, wire 1.20, because puppet
+  never sends a negative value).
 
 ### Fixed
 
 - A non-face subject (a scene, a helmeted or non-human character) no longer scores ArcFace `identity` 0.0 on every
   output: a run that declares its `target_category` leaves `identity` `None` (#106). An `identity` run with face
   references still scores an output with no face 0.0.
-- `PoseComparison.close_excess` is a signed difference: a negative value (outputs closer to training frames less
-  often than the frames are to each other, the healthy case) no longer fails to parse.
+- `PoseComparison.close_excess` accepts a negative value, which no longer fails to parse. *Corrected in 0.9.0:* this
+  entry was wrong. puppet has sent `max(0, close_share - baseline_close_share)` and validated it as a `Unit` since it
+  added the field (argus-puppet 3a8020c, before this release), so a healthy run reads `0`, never a negative value, and
+  this widening covered a value puppet doesn't send. 0.9.0 (wire 1.20) restores `[0, 1]`.
 - Safety fails loud when a detector crashes or the NudeNet check fails (timeout, 5xx, unreadable image): the image
   reads NaN and is rejected by a `safety` hard gate, instead of `None` ("never ran"). A finite reading from another
   detector still wins.
