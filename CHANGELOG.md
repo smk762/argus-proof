@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The README compose snippet mounts the suite settings directory.** A compose file that runs proof now mounts
+  `/etc/argus` read-only and joins gid 8120, matching the other services (argus-cortex#209). The old single-file
+  bind of `~/.config/argus/suite.env` is gone: a non-root image cannot read a file that belongs to another user.
+
 ## [0.10.0] - 2026-12-18
 
 ### Security

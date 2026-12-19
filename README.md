@@ -361,10 +361,11 @@ Proof is on argus-cortex 0.22's shared configuration (introduced in 0.16) (argus
 
 **The suite file.** Values every Argus service on a host shares (the GPU broker's URL and token, `HF_TOKEN`, where the
 other services are) can live once in `~/.config/argus/suite.env` (mode 600; `python -m argus_cortex.settings --init`
-creates it) instead of in each repo's `.env`. The CLI and server copy its values into the environment at startup, for
-any variable that is not already set, so the environment and proof's own `.env` still win. A file that someone else
-can read or write is ignored with a warning, and values are never logged. `ARGUS_ENV_FILE` names another file, or
-`off`.
+creates it) instead of in each repo's `.env`. In a container the file is `/etc/argus/suite.env`, owned by root, group
+`argus` (gid 8120), mode 640; `python -m argus_cortex.settings --container` prints the host steps. The CLI and server
+copy its values into the environment at startup, for any variable that is not already set, so the environment and
+proof's own `.env` still win. A file that someone else can read or write is ignored with a warning, and values are
+never logged. `ARGUS_ENV_FILE` names another file, or `off`.
 
 **Service URLs.** Each service proof calls is found in proof's own variable first, then in the one suite-wide name
 every Argus service reads:
@@ -415,13 +416,17 @@ services:
       argus.port: "8104"
     environment:
       ARGUS_PEER: proof
+    group_add:
+      - "8120"
     volumes:
-      # The host must have the file: compose makes a directory for a missing bind source. Leave it out otherwise.
-      - ${HOME}/.config/argus/suite.env:/etc/argus/suite.env:ro
+      # The directory, not the file: a rotated suite.env still reaches the container. A host without /etc/argus
+      # still starts (Docker creates the empty directory). The image runs as uid 1000, so it joins gid 8120 to
+      # read the root:argus mode-640 file.
+      - /etc/argus:/etc/argus:ro
 ```
 
-A mounted suite file must be owned by root or by the user the container runs as, and writable by no one else, or cortex
-ignores it.
+The host file is `/etc/argus/suite.env`, owned by root, group `argus` (gid 8120), mode 640, or cortex ignores it.
+`python -m argus_cortex.settings --as 1000:8120` checks it against this image's user.
 
 ## Speech generation (argus-echo)
 
