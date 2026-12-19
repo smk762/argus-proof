@@ -53,6 +53,20 @@ def test_invalid_run_id_rejected(tmp_path, bad: str) -> None:
         ReportStore(tmp_path)._path(bad)
 
 
+def test_update_lock_refuses_symlink_outside_reports_root(tmp_path) -> None:
+    reports = tmp_path / "reports"
+    outside = tmp_path / "outside"
+    reports.mkdir()
+    outside.mkdir()
+    victim = outside / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (reports / ".run-1.lock").symlink_to(victim)
+
+    with pytest.raises(ProofError, match="invalid run_id"):
+        ReportStore(reports).save(_report("run-1"))
+    assert victim.read_text(encoding="utf-8") == "keep"
+
+
 def test_list_skips_unreadable(tmp_path) -> None:
     store = ReportStore(tmp_path)
     store.save(_report(rows=[_row("a", 1, passed=True)]))
