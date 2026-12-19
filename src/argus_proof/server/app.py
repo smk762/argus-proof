@@ -1106,9 +1106,11 @@ def create_app(
                 raise HTTPException(status_code=400, detail='the body must be {"confirm": "purge"}')
 
         def _remove_run_dir(run_id: str) -> bool:
-            """Delete <runs_root>/<run_id> (a validated id, never a path). A symlink
-            is unlinked, not followed, so a purge can't reach outside the runs root."""
-            path = _runs_root() / run_id
+            """Delete <runs_root>/<run_id>. The id is one safe segment, so the join
+            cannot leave the runs root. A symlink is unlinked, not followed, so a
+            purge can't reach outside through a link."""
+            name = safe_name(run_id, label="run_id")
+            path = _runs_root() / name
             if path.is_symlink():
                 path.unlink()
                 return True
