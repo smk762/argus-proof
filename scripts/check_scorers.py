@@ -13,6 +13,7 @@ they need a NudeNet service (``PROOF_NUDENET_URL``) and an argus-puppet service
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import importlib
 import importlib.metadata
@@ -68,10 +69,8 @@ def missing_cuda_libs() -> list[str]:
         out, _err = proc.communicate(timeout=LDD_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         proc.kill()
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=LDD_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            pass
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()

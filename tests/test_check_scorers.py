@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import shlex
@@ -84,10 +85,8 @@ def _stop(pidfile: Path) -> None:
         os.kill(int(text), signal.SIGKILL)
     except ProcessLookupError:
         return
-    try:
+    with contextlib.suppress(ChildProcessError):
         os.waitpid(int(text), 0)
-    except ChildProcessError:
-        pass
 
 
 def test_a_hung_ldd_is_killed_and_the_check_fails_instead_of_hanging(
