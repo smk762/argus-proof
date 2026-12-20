@@ -600,25 +600,91 @@ def _strip_shell_comments(text: str) -> str:
     return "".join(out)
 
 
+# Separators only. ``<`` and ``>`` are redirections, not boundaries (pack-argus-proof-75c9091382).
+_SHELL_PUNCTUATION = "();<>|&\n"
+_SHELL_SEPARATORS = frozenset(";|&\n()")
+# A number glued to ``<``/``>`` (``2>/dev/null``) is the fd, not a word. A spaced ``2 >file`` is a word.
+_FD_PREFIX = re.compile(r"(?:^|(?<=[\s;|&()]))\d+(?=[<>])")
+
+
+def _mask_shell_quotes(text: str) -> tuple[str, dict[str, str]]:
+    """Replace quoted spans with placeholders so a quoted ``|`` or ``&&`` is not later read as an operator.
+
+    Each placeholder maps to the quote-stripped span, with the double-quote escapes shlex's posix mode keeps
+    (``\\\\`` and ``\\"`` only). An unclosed quote raises ``ValueError``, as shlex would. Quotes are masked rather
+    than lexing with ``posix=False``, because that mode does not honour quotes that begin mid-word.
+    """
+    out: list[str] = []
+    masked: dict[str, str] = {}
+    i, n = 0, len(text)
+    while i < n:
+        char = text[i]
+        if char == "\\" and i + 1 < n:
+            out.append(text[i : i + 2])
+            i += 2
+            continue
+        if char not in "'\"":
+            out.append(char)
+            i += 1
+            continue
+        quote, j = char, i + 1
+        content: list[str] = []
+        while j < n and text[j] != quote:
+            if quote == '"' and text[j] == "\\" and j + 1 < n:
+                nxt = text[j + 1]
+                content.append(nxt if nxt in '\\"' else "\\" + nxt)
+                j += 2
+                continue
+            content.append(text[j])
+            j += 1
+        if j >= n:
+            raise ValueError("No closing quotation")
+        key = f"\ue000{len(masked)}\ue001"
+        masked[key] = "".join(content)
+        out.append(key)
+        i = j + 1
+    return "".join(out), masked
+
+
+def _restore_shell_quotes(token: str, masked: dict[str, str]) -> str:
+    return re.sub(r"\ue000\d+\ue001", lambda match: masked[match.group(0)], token)
+
+
 def _commands(run: str) -> list[list[str]]:
     """The simple commands of a RUN's shell line, split at newlines, ``&&``, ``||``, ``;``, ``|`` and the like,
     quoting honoured (a ``useradd`` inside an ``echo '…'`` is not a command). ``$(...)`` and backticks are commands
     too, including inside double quotes, because the shell runs them (audit pack-argus-proof-f6f343174d). An
-    unparseable line raises rather than looking like it ran nothing (audit pack-argus-proof-ef9259fee7)."""
+    unparseable line raises rather than looking like it ran nothing (audit pack-argus-proof-ef9259fee7). Redirections
+    (``>``, ``>>``, ``>&``, ``<&``, a glued ``2>``) are not separators: the operator and its target are dropped, and
+    a quoted ``|`` or ``&&`` does not split (audit pack-argus-proof-75c9091382)."""
     text = _join_shell_continuations(run)
     nested = [command for body in _command_substitutions(text) for command in _commands(body)]
     text = _strip_shell_comments(text)
-    lexer = shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    lexer.commenters = ""
     commands: list[list[str]] = [[]]
     try:
+        text, masked = _mask_shell_quotes(text)
+        # Drop the fd only once the quotes are masked, so a quoted ``2>file`` stays a word.
+        text = _FD_PREFIX.sub("", text)
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=_SHELL_PUNCTUATION)
+        lexer.whitespace = " \t\r"
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        pending_redirect = False
         for token in lexer:
-            if token and set(token) <= set(lexer.punctuation_chars):
+            if not token:
+                continue
+            is_operator = set(token) <= set(_SHELL_PUNCTUATION)
+            is_redirect = is_operator and ("<" in token or ">" in token)
+            if pending_redirect and not is_operator:
+                pending_redirect = False
+                continue
+            pending_redirect = False
+            if is_redirect:
+                pending_redirect = True
+            elif is_operator and set(token) <= _SHELL_SEPARATORS:
                 commands.append([])
             else:
-                commands[-1].append(token)
+                commands[-1].append(_restore_shell_quotes(token, masked))
     except ValueError as exc:
         raise ValueError(f"unparseable RUN line: {run!r}") from exc
     return [c for c in commands if c] + nested
@@ -733,6 +799,33 @@ def test_commands_splits_multiline_run_scripts() -> None:
         ["sed", "s#a#b#", "f"],
         ["useradd", "--uid", "1000", "proof"],
     ]
+
+
+def test_redirections_are_not_command_separators() -> None:
+    # A leading redirect used to start a new command whose word 0 was the target, hiding useradd
+    # (pack-argus-proof-75c9091382). The operator and its target are dropped; the command stays one.
+    assert _commands(">/dev/null useradd x") == [["useradd", "x"]]
+    assert _commands("2>/dev/null useradd x") == [["useradd", "x"]]
+    assert _commands("cmd >log arg") == [["cmd", "arg"]]
+    assert _commands("cmd >>log 2>&1 arg <in 3<&0") == [["cmd", "arg"]]
+    assert _commands("useradd --uid 1000 >/dev/null proof") == [["useradd", "--uid", "1000", "proof"]]
+    # A spaced number is an argument, not an fd prefix. A quoted operator is not a separator.
+    assert _commands("echo 2 >log") == [["echo", "2"]]
+    assert _commands("echo '|' useradd") == [["echo", "|", "useradd"]]
+    assert _commands('echo "&&" useradd --uid 1000 proof') == [["echo", "&&", "useradd", "--uid", "1000", "proof"]]
+    # Real separators still split, including next to a redirect.
+    assert _commands(">/dev/null useradd --uid 1000 proof && mkdir /x") == [
+        ["useradd", "--uid", "1000", "proof"],
+        ["mkdir", "/x"],
+    ]
+    assert _commands("true | useradd x || false") == [["true"], ["useradd", "x"], ["false"]]
+    assert _commands("a; b & c |& d") == [["a"], ["b"], ["c"], ["d"]]
+    # The must-never check reads this RUN. A redirect between useradd and its operand, or a glued fd redirect,
+    # must not hide the user the final stage creates.
+    created = "FROM python:3.11-slim\nRUN useradd --uid 1000 >/dev/null proof\nUSER proof\n"
+    assert _final_stage_user_problem(created) is None
+    created_fd = "FROM python:3.11-slim\nRUN useradd 2>/dev/null --uid 1000 proof\nUSER proof\n"
+    assert _final_stage_user_problem(created_fd) is None
 
 
 def test_numeric_user_1000_is_accepted_when_useradd_pins_uid_1000() -> None:
