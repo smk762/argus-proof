@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The hosted demo serves `robots.txt` and `sitemap.xml`; the sitemap lists each page's canonical link.
+
 ### Changed
 
 - **The README compose snippet mounts the suite settings directory.** A compose file that runs proof now mounts
