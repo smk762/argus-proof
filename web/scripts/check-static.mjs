@@ -228,6 +228,9 @@ export function foreignLoads(html) {
 
 // Sources that let a directive fetch from any host: `*`, a wildcard host, or a bare network scheme.
 const OPEN_SOURCE = /^(?:\*|(?:[a-z][a-z\d+.-]*:\/\/)?\*\..*|(?:https?|wss?|ftp):)$/i;
+// Every fetch directive, including the element and attribute overrides. `script-src-elem` and `style-src-attr` do not
+// end in "-src", but they replace `script-src` / `style-src` for the elements they cover (audit pack-argus-proof-ecfb4c3a5e).
+const FETCH_DIRECTIVE = /-src(?:-elem|-attr)?$/;
 // Directives whose sources may only be the page's own origin (and local data for images): default-src is what every
 // unset fetch directive falls back to, connect-src is what a script's fetch()/XHR/WebSocket is held to, and img-src
 // covers new Image().src (audit pack-argus-proof-65afffbd62).
@@ -240,7 +243,7 @@ function restrictive(directives) {
     if (sources && !sources.every((src) => allowed.includes(src.toLowerCase()))) return false;
   }
   for (const [name, sources] of directives)
-    if (name.endsWith("-src") && sources.some((src) => OPEN_SOURCE.test(src))) return false;
+    if (FETCH_DIRECTIVE.test(name) && sources.some((src) => OPEN_SOURCE.test(src))) return false;
   return true;
 }
 

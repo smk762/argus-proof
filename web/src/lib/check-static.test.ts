@@ -366,11 +366,25 @@ describe("check-static", () => {
     ["an img-src open to https", "default-src 'self'; img-src 'self' https:; script-src 'self' 'sha256-AAAA'"],
     ["a script-src open to a wildcard host", "default-src 'self'; script-src 'sha256-AAAA' https://*.example"],
     ["a font-src open to any host", "default-src 'self'; font-src *; script-src 'sha256-AAAA'"],
+    // audit pack-argus-proof-ecfb4c3a5e: -elem/-attr override script-src/style-src but do not end in -src
+    ["a script-src-elem of any host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem *"],
+    ["a script-src-elem of any https host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem https:"],
+    ["a script-src-elem of a wildcard host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem https://*.example"],
+    ["a script-src-attr of any host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-attr *"],
+    ["a style-src-elem of any host", "default-src 'self'; script-src 'sha256-AAAA'; style-src-elem *"],
+    ["a style-src-attr of any host", "default-src 'self'; script-src 'sha256-AAAA'; style-src-attr *"],
   ])("refuses a page whose CSP has %s", (_, policy) => {
     const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head></html>`;
     const { ok, output } = check("", { "other.html": page });
     expect(ok).toBe(false);
     expect(output).toContain("other.html has no CSP <meta>");
+  });
+
+  it("passes a script-src-elem that stays on this origin", () => {
+    // A closed -elem override is still a fetch directive; only an open source fails the check.
+    const policy = "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem 'self'";
+    const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head></html>`;
+    expect(check("", { "other.html": page })).toMatchObject({ ok: true });
   });
 
   it("passes the policy scripts/csp.mjs writes", async () => {
