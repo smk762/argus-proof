@@ -96,7 +96,7 @@ class RemoteBackend:
                 elif scheme == "http":
                     raise BackendError(
                         f"remote backend refuses to send api_key over plaintext HTTP to {base_url!r}; "
-                        "use https://, or pass allow_insecure_http=True / set PROOF_REMOTE_ALLOW_HTTP=1 "
+                        "use https://, or pass allow_insecure_http=True / set ARGUS_PROOF_REMOTE_ALLOW_HTTP=1 "
                         "for a trusted LAN"
                     )
                 else:

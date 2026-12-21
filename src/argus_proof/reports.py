@@ -28,6 +28,9 @@ except ImportError:  # pragma: no cover - non-POSIX dev machines lose locking, n
 from argus_cortex.fs import PathRefused, safe_join
 from pydantic import BaseModel, Field
 
+from argus_proof.declared import (
+    REPORTS_DIR,
+)
 from argus_proof.models import EvalReport, GateConfig, ProofError, RejectReason, ReportSummary
 from argus_proof.scoring.gate import gate_image
 from argus_proof.scoring.summary import summarise
@@ -37,7 +40,7 @@ if TYPE_CHECKING:
 
 # Where reports live when the server/CLI isn't told otherwise. Override per
 # deployment (compose mounts a volume here) with ARGUS_PROOF_REPORTS_DIR.
-ENV_REPORTS_DIR = "ARGUS_PROOF_REPORTS_DIR"
+ENV_REPORTS_DIR = REPORTS_DIR.name
 DEFAULT_REPORTS_DIR = "reports"
 
 
@@ -74,7 +77,7 @@ class HitlRequest(BaseModel):
 
 def reports_root(root: str | os.PathLike[str] | None = None) -> Path:
     """The reports directory: explicit *root* > ``$ARGUS_PROOF_REPORTS_DIR`` > default."""
-    return Path(root or os.environ.get(ENV_REPORTS_DIR, DEFAULT_REPORTS_DIR))
+    return Path(root or REPORTS_DIR.get() or DEFAULT_REPORTS_DIR)
 
 
 def summarise_report(report: EvalReport) -> ReportSummary:

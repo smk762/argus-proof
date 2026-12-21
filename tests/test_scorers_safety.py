@@ -489,12 +489,13 @@ def test_the_fake_server_answers_an_unknown_upload_with_500_not_a_dropped_connec
 def test_a_nudenet_timeout_that_is_not_a_finite_positive_number_falls_back(
     raw: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from argus_proof.declared import NUDENET_TIMEOUT
     from argus_proof.scoring.scorers.safety import DEFAULT_NUDENET_TIMEOUT, ENV_NUDENET_TIMEOUT, _float_env
 
     monkeypatch.setenv(ENV_NUDENET_TIMEOUT, raw)
-    assert _float_env(ENV_NUDENET_TIMEOUT, DEFAULT_NUDENET_TIMEOUT) == DEFAULT_NUDENET_TIMEOUT
+    assert _float_env(NUDENET_TIMEOUT, DEFAULT_NUDENET_TIMEOUT) == DEFAULT_NUDENET_TIMEOUT
     monkeypatch.setenv(ENV_NUDENET_TIMEOUT, "12.5")
-    assert _float_env(ENV_NUDENET_TIMEOUT, DEFAULT_NUDENET_TIMEOUT) == 12.5
+    assert _float_env(NUDENET_TIMEOUT, DEFAULT_NUDENET_TIMEOUT) == 12.5
 
 
 def test_no_rating_without_a_detector_that_keeps_detections() -> None:
