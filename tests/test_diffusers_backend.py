@@ -3,11 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from argus_cortex.hashing import sha256_file
 from PIL import Image
 
 from argus_proof.backends import DiffusersBackend, GenBackend, get_backend
 from argus_proof.backends.base import BackendError, make_dir_resolver
-from argus_proof.hashing import sha256_file
 from argus_proof.models import LoRASpec, ProgressEvent, RunSpec, SamplingParams
 
 

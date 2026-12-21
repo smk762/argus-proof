@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import gc
 import importlib
-import math
 import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -38,8 +37,9 @@ def module_available(*names: str) -> bool:
 
 
 def pin_file(name: str, path: Path) -> ModelRef:
-    """*path* pinned by SHA256 under *name* (hashed once per process, see :func:`~argus_proof.hashing.sha256_cached`)."""
-    from argus_proof.hashing import sha256_cached
+    """*path* pinned by SHA256 under *name* (hashed once per process, see :func:`argus_cortex.hashing.sha256_cached`)."""
+    from argus_cortex.hashing import sha256_cached
+
     from argus_proof.models import ModelRef
 
     return ModelRef(name=name, sha256=sha256_cached(path))
@@ -141,19 +141,6 @@ def export_label(path: Path, export_dir: Path | None) -> str:
         except ValueError:
             pass
     return path.name
-
-
-def clamp01(value: float) -> float:
-    """Clamp a finite value to ``[0, 1]``; pass a non-finite value through.
-
-    ``max(0.0, min(1.0, nan))`` is ``1.0`` in CPython (``nan < 1.0`` is False), so
-    a naive clamp turns a NaN score into a *perfect* 1.0 and slips past the
-    orchestrator's ``[0, 1]`` guard. Returning the non-finite value unchanged lets
-    that guard reject it loudly instead of silently auto-passing garbage.
-    """
-    if not math.isfinite(value):
-        return value
-    return max(0.0, min(1.0, value))
 
 
 # Process-lifetime pHash cache, keyed by (path, size, mtime, hash_size) so an

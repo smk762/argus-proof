@@ -36,11 +36,11 @@ from argus_cortex.moderation import (
     exposed_score,
     rate_content,
 )
+from argus_cortex.numeric import clamp01
 from argus_cortex.peers import peer_url
 
 from argus_proof.models import ScorerProvenance
 from argus_proof.scoring.base import worst_rating
-from argus_proof.scoring.scorers._util import clamp01
 from argus_proof.scoring.scorers._util import percentile as _percentile
 
 logger = structlog.get_logger()
@@ -143,7 +143,9 @@ class SafetyScorer:
             # Only broken readings (raised or non-finite): hand them to the orchestrator's
             # guard (fail loud) rather than None, which would read as "safety never ran".
             return float("nan") if non_finite else None
-        return clamp01(1.0 - max(unsafe))  # most-unsafe detector wins; non-finite -> rejected by orchestrator
+        return clamp01(
+            1.0 - max(unsafe), pass_non_finite=True
+        )  # most-unsafe detector wins; non-finite -> rejected by orchestrator
 
     def content_rating(self, image_path: Path) -> ContentRating | None:
         """The suite's content rating of the image :meth:`score` just read: the most severe any detector gives.

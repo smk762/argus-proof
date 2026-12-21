@@ -26,9 +26,9 @@ import json
 from pathlib import Path
 from typing import Literal
 
+from argus_cortex.hashing import sha256_cached
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from argus_proof.hashing import sha256_cached
 from argus_proof.models import MAX_SPEECH_REFERENCES, ProofError, SpeechReferenceSpec
 
 SPEECH_MANIFEST_NAME = "speech_manifest.jsonl"

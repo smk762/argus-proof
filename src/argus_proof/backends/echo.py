@@ -38,6 +38,7 @@ from urllib.parse import quote, unquote
 
 import structlog
 from argus_cortex import settings
+from argus_cortex.hashing import sha256_cached
 from argus_cortex.peers import PeerRefused, peer_env, peer_url
 
 from argus_proof import __version__, gpu
@@ -48,7 +49,6 @@ from argus_proof.backends.base import (
     mark_failed,
     write_manifest,
 )
-from argus_proof.hashing import sha256_cached
 from argus_proof.models import (
     EchoImage,
     GeneratedClip,

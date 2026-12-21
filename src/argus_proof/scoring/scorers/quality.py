@@ -27,9 +27,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import structlog
+from argus_cortex.numeric import clamp01
 
 from argus_proof.models import ModelRef, ScorerProvenance
-from argus_proof.scoring.scorers._util import clamp01, hf_cached_file, module_available, pin_file, weight_pins
+from argus_proof.scoring.scorers._util import hf_cached_file, module_available, pin_file, weight_pins
 
 if TYPE_CHECKING:
     from argus_proof.scoring.base import ScoreContext
@@ -51,7 +52,7 @@ def linear_normalize(raw: float, lo: float, hi: float) -> float:
         return raw  # every branch hands a broken score to the orchestrator's guard
     if hi <= lo:
         return 1.0 if raw >= hi else 0.0
-    return clamp01((raw - lo) / (hi - lo))
+    return clamp01((raw - lo) / (hi - lo), pass_non_finite=True)
 
 
 @runtime_checkable

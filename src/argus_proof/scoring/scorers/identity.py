@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 import structlog
+from argus_cortex.numeric import clamp01
 
 from argus_proof.models import ModelRef, ScorerProvenance
-from argus_proof.scoring.scorers._util import clamp01, module_available, pin_file, weight_pins
+from argus_proof.scoring.scorers._util import module_available, pin_file, weight_pins
 
 logger = structlog.get_logger()
 
@@ -124,7 +125,7 @@ class IdentityScorer:
             # depending on reference order.
             return float("nan")
         agg = max(sims) if self.aggregate == "max" else sum(sims) / len(sims)
-        return clamp01(agg)
+        return clamp01(agg, pass_non_finite=True)
 
     def _reference_vectors(self, ctx: ScoreContext) -> list[list[float]]:
         """Embed the reference set once, cached by path + size + mtime.
