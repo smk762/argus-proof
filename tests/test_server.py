@@ -79,7 +79,10 @@ def test_health_names_the_peer_and_build_it_was_told(monkeypatch, tmp_path) -> N
     assert (body["peer"], body["build"]) == ("proof", "abc1234")
 
 
-@pytest.mark.parametrize("name", ["PROOF_NUDENET_URL", "ARGUS_PUPPET_URL", "COMFYUI_BASE_URL", "ARGUS_TTS_URL"])
+@pytest.mark.parametrize(
+    "name",
+    ["PROOF_NUDENET_URL", "ARGUS_PUPPET_URL", "COMFYUI_BASE_URL", "A1111_BASE_URL", "ARGUS_A1111_URL", "ARGUS_TTS_URL"],
+)
 def test_a_malformed_peer_url_stops_the_server_at_startup(name: str, monkeypatch, tmp_path) -> None:  # noqa: ANN001
     from argus_cortex.peers import PeerRefused
 

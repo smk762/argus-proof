@@ -375,6 +375,7 @@ every Argus service reads:
 | NudeNet (safety scorer) | `ARGUS_PROOF_NUDENET_URL` | `ARGUS_NUDENET_URL` | the safety scorer is skipped |
 | argus-puppet (pose) | `ARGUS_PROOF_PUPPET_URL` | `ARGUS_PUPPET_URL` | no pose block |
 | ComfyUI | `COMFYUI_BASE_URL` | `ARGUS_COMFYUI_URL` | `http://127.0.0.1:8188` |
+| AUTOMATIC1111 / SD.Next | `A1111_BASE_URL` | `ARGUS_A1111_URL` | `http://127.0.0.1:7860` |
 | argus-echo, XTTS-v2 runs | `ARGUS_PROOF_ECHO_URL` | `ARGUS_XTTS_URL` | a speech run is a `503` |
 | argus-echo, Qwen3-TTS runs | `ARGUS_PROOF_ECHO_URL` | `ARGUS_TTS_URL` | a speech run is a `503` |
 
