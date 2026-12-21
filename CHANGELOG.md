@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-21
+
 ### Added
 
 - The hosted demo serves `robots.txt` and `sitemap.xml`; the sitemap lists each page's canonical link.
@@ -33,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cancelled or `run_logs.open` fails before the worker starts.
 - `GET /models` walks the model trees in the threadpool.
 - Report lock files are joined under the reports root with `safe_join`.
+- Archive: rewriting `passing_images.zip` refuses a member over 32 MiB instead of reading it whole, and a
+  rewrite that fails no longer leaves its temp file behind.
+- A packaged workflow template is loaded only by a single safe filename.
+- The CUDA-library check in `scripts/check_scorers.py` (the `-score` image's smoke test) times out a hung `ldd`
+  and fails, instead of waiting forever.
 
 ## [0.10.0] - 2026-12-18
 
@@ -723,7 +730,8 @@ First release: the MVP evaluation pipeline for trained LoRAs.
   `/run/stream`, report/HITL/refine endpoints, and model and export listings.
 - Container image `ghcr.io/smk762/argus-proof`.
 
-[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/smk762/argus-proof/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/smk762/argus-proof/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/smk762/argus-proof/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/smk762/argus-proof/compare/v0.7.1...v0.8.0
