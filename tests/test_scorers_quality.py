@@ -205,7 +205,8 @@ def test_model_scorer_provenance_pins_the_model_file_and_the_extras() -> None:
 
 
 def test_clip_score_pins_the_checkpoint_it_loaded(tmp_path: Path) -> None:
-    from argus_proof.hashing import sha256_file
+    from argus_cortex.hashing import sha256_file
+
     from argus_proof.models import ModelRef
     from argus_proof.scoring.scorers.quality import ClipScoreModel
 
@@ -284,7 +285,8 @@ def test_fake_pyiqa_does_not_leave_clipiqa_arch_imported(monkeypatch: pytest.Mon
 
 
 def test_pyiqa_pins_every_weights_file_it_fetched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from argus_proof.hashing import sha256_file
+    from argus_cortex.hashing import sha256_file
+
     from argus_proof.models import ModelRef
     from argus_proof.scoring.scorers.quality import PyiqaModel
 

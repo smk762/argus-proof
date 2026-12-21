@@ -571,11 +571,11 @@ def test_a_failed_ingest_keeps_the_tags_and_says_how_to_recover_them(tmp_path: P
     monkeypatch.setattr(fo_explore, "to_fiftyone_dataset", lambda *a, **kw: dataset)
     monkeypatch.setattr(fo_explore, "ingest_from_dataset", lambda ds, rep, rater=None: rep)
 
-    def full_disk(self, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
-        open(self, "w").close()  # noqa: PTH123, SIM115 - opening for write truncates, then the disk is full
+    def full_disk(fd: int) -> None:
+        # argus_cortex.fs.write_atomic writes a temp file and fsyncs it; a full disk surfaces there.
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(Path, "write_text", full_disk)
+    monkeypatch.setattr("argus_cortex.fs.os.fsync", full_disk)
     result = runner.invoke(
         app,
         ["explore", str(report), "--images", str(tmp_path), "--name", "triage", "--no-launch", "--ingest", str(ingest)],

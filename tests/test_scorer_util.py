@@ -5,29 +5,30 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from argus_cortex.numeric import clamp01
 from PIL import Image
 from test_scoring import manifest
 
 from argus_proof.models import GeneratedImage
 from argus_proof.scoring import score_run
-from argus_proof.scoring.scorers._util import clamp01, module_available, phash_of
+from argus_proof.scoring.scorers._util import module_available, phash_of
 
 # --------------------------------------------------------------------------
-# clamp01
+# clamp01 (argus_cortex.numeric), called the way the scorers call it
 # --------------------------------------------------------------------------
 
 
 def test_clamp01_clamps_finite() -> None:
-    assert clamp01(0.5) == 0.5
-    assert clamp01(1.5) == 1.0
-    assert clamp01(-0.2) == 0.0
+    assert clamp01(0.5, pass_non_finite=True) == 0.5
+    assert clamp01(1.5, pass_non_finite=True) == 1.0
+    assert clamp01(-0.2, pass_non_finite=True) == 0.0
 
 
 def test_clamp01_passes_non_finite_through() -> None:
     # crucially NOT 1.0 — a naive max(0,min(1,nan)) would return 1.0 (a perfect score)
-    assert math.isnan(clamp01(float("nan")))
-    assert clamp01(float("inf")) == float("inf")
-    assert clamp01(float("-inf")) == float("-inf")
+    assert math.isnan(clamp01(float("nan"), pass_non_finite=True))
+    assert clamp01(float("inf"), pass_non_finite=True) == float("inf")
+    assert clamp01(float("-inf"), pass_non_finite=True) == float("-inf")
 
 
 # --------------------------------------------------------------------------

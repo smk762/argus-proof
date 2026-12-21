@@ -11,12 +11,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+from argus_cortex.hashing import sha256_file
 from argus_cortex.peers import PeerRefused
 from fakebackend import FakeBackend, save_png
 from fakepuppet import HOST, PORT, URL, FakePuppet, payload, resolve
 
 import argus_proof.evaluate as evaluate
-from argus_proof.hashing import sha256_file
 from argus_proof.models import GeneratedImage, LoRASpec, RunSpec, SamplingParams
 from argus_proof.reports import HitlImageUpdate, HitlRequest, apply_hitl
 from argus_proof.scoring.scorers import pose as pose_mod

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **argus-cortex 0.23 and argus-ci v1.4.0.** The cortex pin is `>=0.23.0,<0.24`. File hashing, the atomic ingest write
+  and the score clamp now use cortex's helpers; `argus_proof.hashing` re-exports `argus_cortex.hashing`.
 - **The README compose snippet mounts the suite settings directory.** A compose file that runs proof now mounts
   `/etc/argus` read-only and joins gid 8120, matching the other services (argus-cortex#209). The old single-file
   bind of `~/.config/argus/suite.env` is gone: a non-root image cannot read a file that belongs to another user.

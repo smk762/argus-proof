@@ -7,6 +7,7 @@ import statistics
 from pathlib import Path
 
 import pytest
+from argus_cortex.hashing import sha256_cached
 from fakebackend import FakeBackend, save_png
 from test_scorers_identity import FakeEmbedder
 from typer.testing import CliRunner
@@ -14,7 +15,6 @@ from typer.testing import CliRunner
 import argus_proof.evaluate as evaluate
 from argus_proof.acceptance import FACE_LEAK, evaluate_acceptance
 from argus_proof.cli import app
-from argus_proof.hashing import sha256_cached
 from argus_proof.models import (
     AcceptanceThresholds,
     AggregateScores,

@@ -20,6 +20,7 @@ from typing import get_args
 
 import structlog
 from argus_cortex.gpu import GpuCoordinator
+from argus_cortex.hashing import sha256_cached
 from argus_cortex.peers import peer_url
 from argus_cortex.taxonomy import TargetCategory, TargetProfile
 
@@ -28,7 +29,6 @@ from argus_proof.backends import GenBackend, get_backend
 from argus_proof.backends.base import FAILURE_NAME, MANIFEST_NAME, ModelResolver, make_dir_resolver
 from argus_proof.backends.pnginfo import read_dimensions
 from argus_proof.backends.workflow import example_template, load_template, packaged_templates
-from argus_proof.hashing import sha256_cached
 from argus_proof.models import (
     CropBox,
     EvalReport,

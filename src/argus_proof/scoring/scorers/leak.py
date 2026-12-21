@@ -164,8 +164,7 @@ class LeakScorer:
         counted in ``not_checked``; an output that can't be read raises, as every per-image scorer does.
         """
         import numpy as np
-
-        from argus_proof.hashing import sha256_cached
+        from argus_cortex.hashing import sha256_cached
 
         report = LeakReport(
             count=len(images),

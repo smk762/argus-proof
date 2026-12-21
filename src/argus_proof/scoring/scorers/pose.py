@@ -594,7 +594,7 @@ class PoseScorer:
         n_frames: int,
         output_usable: int,
     ) -> PoseComparison:
-        from argus_proof.hashing import sha256_cached
+        from argus_cortex.hashing import sha256_cached
 
         close = sorted(
             (m for m in cmp.matches if m.close and m.nearest in frame_of and m.distance is not None),

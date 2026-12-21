@@ -18,6 +18,7 @@ from typing import get_args
 
 import structlog
 from argus_cortex import settings
+from argus_cortex.fs import write_atomic
 
 try:
     import typer
@@ -719,7 +720,7 @@ def explore(
     if ingest is not None:
         try:
             updated = fo_explore.ingest_from_dataset(dataset, report, rater=rater)
-            _write_atomic(ingest, updated.model_dump_json(indent=2) + "\n")
+            write_atomic(ingest, updated.model_dump_json(indent=2) + "\n")
         except (OSError, ProofError) as exc:
             keep_for_retry(f"ingest failed: {exc}")
             raise typer.Exit(2) from exc
@@ -727,22 +728,6 @@ def explore(
             keep_for_retry(f"ingest failed: {exc!r}")
             raise
         typer.echo(f"ingested tags -> {ingest} (verdict: {'pass' if updated.verdict.passed else 'fail'})")
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Write *text* to *path* through a temp file in the same directory, so a failed write leaves the old file whole."""
-    import os
-    import tempfile
-
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    os.close(fd)
-    tmp = Path(tmp_name)
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 DEFAULT_SCHEMA_PATH = Path("schema/proof-wire.schema.json")
