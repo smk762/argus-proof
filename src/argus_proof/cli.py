@@ -2,7 +2,7 @@
 
 The eval verbs wire the library together: ``run`` expands a prompt grid from a
 curator export and generates it through the configured backend
-(``$PROOF_BACKEND``), ``score`` turns a run dir into a stored
+(``$ARGUS_PROOF_BACKEND``), ``score`` turns a run dir into a stored
 :class:`~argus_proof.models.EvalReport`, ``report`` browses stored reports, and
 ``inspect`` summarises an export or run dir. ``gate`` / ``recommend`` /
 ``experiment`` / ``explore`` / ``schema`` / ``serve`` operate on those artifacts.
@@ -209,7 +209,9 @@ def run(
         "--text-encoder",
         help="Text encoder file, repeat in slot order (default: Flux t5xxl_fp8_e4m3fn + clip_l, SDXL none)",
     ),
-    backend: str | None = Option(None, "--backend", help="Override $PROOF_BACKEND (comfyui/diffusers/a1111/remote)"),
+    backend: str | None = Option(
+        None, "--backend", help="Override $ARGUS_PROOF_BACKEND (comfyui/diffusers/a1111/remote)"
+    ),
     prefix: str = Option("proof", "--run-prefix", help="run_id prefix for the generated runs"),
     fail_fast: bool = Option(
         False, "--fail-fast", help="Stop at the first failed run instead of generating the rest of the grid"
@@ -398,7 +400,7 @@ def score(
     if missing_required:
         typer.echo(
             f"required scorer(s) unavailable: {', '.join(missing_required)} — install argus-proof[score] "
-            "(and set PROOF_NUDENET_URL for safety, PROOF_PUPPET_URL for pose), or use the -score image",
+            "(and set ARGUS_PROOF_NUDENET_URL for safety, ARGUS_PROOF_PUPPET_URL for pose), or use the -score image",
             err=True,
         )
         raise typer.Exit(2)
@@ -417,7 +419,7 @@ def score(
         typer.echo(
             f"warning: no scorer available for {', '.join(missing)}; those metrics will be empty and their "
             "groups left for review (install argus-proof[score], or use the -score image; safety and pose need "
-            "PROOF_NUDENET_URL and PROOF_PUPPET_URL)",
+            "ARGUS_PROOF_NUDENET_URL and ARGUS_PROOF_PUPPET_URL)",
             err=True,
         )
 
@@ -763,7 +765,7 @@ def serve(
     ),
     cors: bool = Option(False, "--cors", help="Enable CORS for the localhost studio frontend (:3000)"),
     cors_origin: list[str] = Option(
-        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or PROOF_CORS_ORIGINS)"
+        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or ARGUS_PROOF_CORS_ORIGINS)"
     ),
     cors_any: bool = Option(
         False, "--cors-any", help="Allow ANY origin to read, credential-less (public demos only; implies CORS)"

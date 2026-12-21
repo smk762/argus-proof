@@ -882,7 +882,7 @@ class EvalReport(_Versioned):
     # where the default GateConfig is the only fallback.
     gate: GateConfig | None = None
     # Run-level pose diversity / copying evidence from argus-puppet; None when no
-    # puppet is configured (PROOF_PUPPET_URL) or on a report from before 1.10. A
+    # puppet is configured (ARGUS_PROOF_PUPPET_URL) or on a report from before 1.10. A
     # top-level field, so a HITL re-roll of the aggregate keeps it.
     pose: PoseReport | None = None
     # The training-face leak check (#122); None when it didn't run (no InsightFace here, deselected, or a report
@@ -1251,7 +1251,7 @@ class EchoImage(BaseModel):
     """The echo engine image a speech run generated on.
 
     ``version`` and ``revision`` are what echo's ``/health`` ``image`` reports (``None`` for a
-    local build); ``tag`` is the image reference proof was configured with (``PROOF_ECHO_IMAGE``),
+    local build); ``tag`` is the image reference proof was configured with (``ARGUS_PROOF_ECHO_IMAGE``),
     since a running container can't report its own digest. ``runtime`` is what to compare before claiming two runs
     should give the same audio.
     """

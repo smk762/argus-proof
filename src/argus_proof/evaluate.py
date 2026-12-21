@@ -29,6 +29,21 @@ from argus_proof.backends import GenBackend, get_backend
 from argus_proof.backends.base import FAILURE_NAME, MANIFEST_NAME, ModelResolver, make_dir_resolver
 from argus_proof.backends.pnginfo import read_dimensions
 from argus_proof.backends.workflow import example_template, load_template, packaged_templates
+from argus_proof.declared import (
+    A1111_BASE_URL,
+    BACKEND,
+    COMFYUI_BASE_URL,
+    ECHO_URL,
+    LIKENESS_MODEL,
+    MODELS_DIR,
+    NUDENET_URL,
+    PUPPET_URL,
+    REMOTE_ALLOW_HTTP,
+    REMOTE_API_KEY,
+    REMOTE_URL,
+    RUNS_DIR,
+    WORKFLOW_TEMPLATE,
+)
 from argus_proof.models import (
     CropBox,
     EvalReport,
@@ -59,19 +74,19 @@ class ScorerUnavailable(EvaluateError):
 
 
 # Environment knobs (kept in lock-step with .env.example).
-ENV_BACKEND = "PROOF_BACKEND"
-ENV_MODELS_DIR = "PROOF_MODELS_DIR"
-ENV_WORKFLOW_TEMPLATE = "PROOF_WORKFLOW_TEMPLATE"
-ENV_COMFYUI_URL = "COMFYUI_BASE_URL"
+ENV_BACKEND = BACKEND.name
+ENV_MODELS_DIR = MODELS_DIR.name
+ENV_WORKFLOW_TEMPLATE = WORKFLOW_TEMPLATE.name
+ENV_COMFYUI_URL = COMFYUI_BASE_URL.name
 COMFYUI_PEER = "comfyui"  # argus-cortex's peer name: ARGUS_COMFYUI_URL is read when COMFYUI_BASE_URL is unset
 DEFAULT_COMFYUI_URL = "http://127.0.0.1:8188"
-ENV_A1111_URL = "A1111_BASE_URL"
-ENV_REMOTE_URL = "PROOF_REMOTE_URL"
-ENV_REMOTE_API_KEY = "PROOF_REMOTE_API_KEY"
-ENV_REMOTE_ALLOW_HTTP = "PROOF_REMOTE_ALLOW_HTTP"
+ENV_A1111_URL = A1111_BASE_URL.name
+ENV_REMOTE_URL = REMOTE_URL.name
+ENV_REMOTE_API_KEY = REMOTE_API_KEY.name
+ENV_REMOTE_ALLOW_HTTP = REMOTE_ALLOW_HTTP.name
 _TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
-ENV_RUNS_DIR = "ARGUS_PROOF_RUNS_DIR"
-ENV_LIKENESS_MODEL = "PROOF_LIKENESS_MODEL"
+ENV_RUNS_DIR = RUNS_DIR.name
+ENV_LIKENESS_MODEL = LIKENESS_MODEL.name
 
 DEFAULT_BACKEND = "comfyui"
 DEFAULT_RUNS_DIR = "runs"
@@ -83,24 +98,24 @@ IMAGE_SUFFIXES: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".webp")
 
 def runs_root(root: str | os.PathLike[str] | None = None) -> Path:
     """The runs directory: explicit *root* > ``$ARGUS_PROOF_RUNS_DIR`` > default."""
-    return Path(root or os.environ.get(ENV_RUNS_DIR, DEFAULT_RUNS_DIR))
+    return Path(root or RUNS_DIR.get() or DEFAULT_RUNS_DIR)
 
 
 def models_roots(models_dir: str | os.PathLike[str] | None = None) -> list[Path]:
-    """The configured model tree root(s): explicit > ``$PROOF_MODELS_DIR``.
+    """The configured model tree root(s): explicit > ``$ARGUS_PROOF_MODELS_DIR``.
 
     The value may name several roots separated by ``os.pathsep`` (PATH-style),
     mirroring ComfyUI's main + ``extra_model_paths`` trees — e.g.
     ``/data/models:/data/models-extra``. Empty when nothing is configured.
     """
-    value = models_dir or os.environ.get(ENV_MODELS_DIR) or ""
+    value = models_dir or MODELS_DIR.get() or ""
     return [Path(part).expanduser() for part in str(value).split(os.pathsep) if part.strip()]
 
 
 def models_resolver(models_dir: str | os.PathLike[str] | None = None) -> ModelResolver:
     """A resolver over the local model tree(s), for SHA256-pinning the manifest.
 
-    Explicit *models_dir* > ``$PROOF_MODELS_DIR`` (each may list several roots,
+    Explicit *models_dir* > ``$ARGUS_PROOF_MODELS_DIR`` (each may list several roots,
     see :func:`models_roots`); raises :class:`EvaluateError` when neither is
     set, because a local backend cannot hash checkpoints/LoRAs into a
     reproducible manifest without knowing where the files live.
@@ -108,7 +123,7 @@ def models_resolver(models_dir: str | os.PathLike[str] | None = None) -> ModelRe
     roots = models_roots(models_dir)
     if not roots:
         raise EvaluateError(
-            "no model directory configured — set PROOF_MODELS_DIR (or pass models_dir) so "
+            "no model directory configured — set ARGUS_PROOF_MODELS_DIR (or pass models_dir) so "
             "checkpoints/LoRAs can be resolved and SHA256-pinned into the run manifest"
         )
     if len(roots) == 1:
@@ -127,9 +142,9 @@ def models_resolver(models_dir: str | os.PathLike[str] | None = None) -> ModelRe
 
 
 def _comfy_template(path: str | os.PathLike[str] | None = None) -> dict:
-    """The ComfyUI workflow template: explicit path > ``$PROOF_WORKFLOW_TEMPLATE``
+    """The ComfyUI workflow template: explicit path > ``$ARGUS_PROOF_WORKFLOW_TEMPLATE``
     > the packaged SDXL+LoRA example."""
-    value = path or os.environ.get(ENV_WORKFLOW_TEMPLATE)
+    value = path or WORKFLOW_TEMPLATE.get()
     if value:
         return load_template(Path(value))
     return example_template()
@@ -145,11 +160,11 @@ def check_peer_urls() -> None:
     from argus_proof.scoring.scorers.pose import ENV_PUPPET_URL, PUPPET_PEER
     from argus_proof.scoring.scorers.safety import ENV_NUDENET_URL, NUDENET_PEER
 
-    peer_url(NUDENET_PEER, ENV_NUDENET_URL)
-    peer_url(PUPPET_PEER, ENV_PUPPET_URL)
+    peer_url(NUDENET_PEER, ENV_NUDENET_URL, *NUDENET_URL.aliases)
+    peer_url(PUPPET_PEER, ENV_PUPPET_URL, *PUPPET_URL.aliases)
     peer_url(COMFYUI_PEER, ENV_COMFYUI_URL)
     for peer in ECHO_PEERS.values():
-        peer_url(peer, ENV_ECHO_URL)
+        peer_url(peer, ENV_ECHO_URL, *ECHO_URL.aliases)
 
 
 def backend_from_env(
@@ -160,15 +175,15 @@ def backend_from_env(
 ) -> GenBackend:
     """Construct the configured generation backend from the environment.
 
-    *name* overrides ``$PROOF_BACKEND`` (default ``comfyui``). Local backends
+    *name* overrides ``$ARGUS_PROOF_BACKEND`` (default ``comfyui``). Local backends
     (comfyui / diffusers / a1111) need a model dir for manifest hashing; the
-    remote backend needs ``$PROOF_REMOTE_URL``. Raises
+    remote backend needs ``$ARGUS_PROOF_REMOTE_URL``. Raises
     :class:`~argus_proof.backends.BackendError` for an unknown name and
     :class:`EvaluateError` for missing configuration.
     """
-    resolved = (name or os.environ.get(ENV_BACKEND) or DEFAULT_BACKEND).strip().lower()
+    resolved = (name or BACKEND.get() or DEFAULT_BACKEND).strip().lower()
     if resolved == "comfyui":
-        explicit = workflow_template or os.environ.get(ENV_WORKFLOW_TEMPLATE)
+        explicit = workflow_template or WORKFLOW_TEMPLATE.get()
         return get_backend(
             "comfyui",
             workflow_template=_comfy_template(workflow_template),
@@ -183,19 +198,21 @@ def backend_from_env(
         return get_backend(
             "a1111",
             resolve_model=models_resolver(models_dir),
-            base_url=os.environ.get(ENV_A1111_URL, "http://127.0.0.1:7860"),
+            base_url=A1111_BASE_URL.get() or "http://127.0.0.1:7860",
         )
     if resolved == "diffusers":
         return get_backend("diffusers", resolve_model=models_resolver(models_dir))
     if resolved == "remote":
-        url = os.environ.get(ENV_REMOTE_URL)
+        url = REMOTE_URL.get()
         if not url:
-            raise EvaluateError("PROOF_BACKEND=remote needs PROOF_REMOTE_URL set to the hosted generation endpoint")
-        allow_http = os.environ.get(ENV_REMOTE_ALLOW_HTTP, "").strip().lower() in _TRUTHY_ENV
+            raise EvaluateError(
+                "ARGUS_PROOF_BACKEND=remote needs ARGUS_PROOF_REMOTE_URL set to the hosted generation endpoint"
+            )
+        allow_http = (REMOTE_ALLOW_HTTP.get() or "").lower() in _TRUTHY_ENV
         return get_backend(
             "remote",
             base_url=url,
-            api_key=os.environ.get(ENV_REMOTE_API_KEY) or None,
+            api_key=REMOTE_API_KEY.get() or None,
             allow_insecure_http=allow_http,
         )
     # Unknown name: let get_backend raise its BackendError naming the known set.
@@ -424,7 +441,7 @@ def check_held_out(references: list[Path], export_dir: Path) -> str:
 def default_scorers() -> list:
     """The standard per-image scorer set, availability-guarded.
 
-    Identity (InsightFace), likeness (DINOv2, ``$PROOF_LIKENESS_MODEL``), prompt
+    Identity (InsightFace), likeness (DINOv2, ``$ARGUS_PROOF_LIKENESS_MODEL``), prompt
     adherence (CLIPScore), aesthetic (CLIP-IQA) and safety (NudeNet) — each
     reports ``is_available()`` so the orchestrator skips any whose extra isn't
     installed, and identity and likeness additionally no-op without reference
@@ -442,10 +459,10 @@ def default_scorers() -> list:
 
 
 def likeness_scorer():  # noqa: ANN201 - LikenessScorer, imported lazily
-    """The likeness scorer on ``$PROOF_LIKENESS_MODEL`` (default DINOv2-base)."""
+    """The likeness scorer on ``$ARGUS_PROOF_LIKENESS_MODEL`` (default DINOv2-base)."""
     from argus_proof.scoring.scorers import DEFAULT_LIKENESS_MODEL, Dinov2Embedder, LikenessScorer
 
-    return LikenessScorer(Dinov2Embedder(os.environ.get(ENV_LIKENESS_MODEL) or DEFAULT_LIKENESS_MODEL))
+    return LikenessScorer(Dinov2Embedder(LIKENESS_MODEL.get() or DEFAULT_LIKENESS_MODEL))
 
 
 def reference_scorers(names: list[str]) -> list:
@@ -468,7 +485,7 @@ def default_phash_scorers() -> tuple:
 
 
 def default_pose_scorer():  # noqa: ANN201 - PoseScorer, imported lazily
-    """The run-level pose scorer (argus-puppet at ``$PROOF_PUPPET_URL``; unavailable without one)."""
+    """The run-level pose scorer (argus-puppet at ``$ARGUS_PROOF_PUPPET_URL``; unavailable without one)."""
     from argus_proof.scoring.scorers import PoseScorer
 
     return PoseScorer()
@@ -535,7 +552,7 @@ def score_images(
     is filled inside the same lease, against that export's training images under the
     same readability rule; with no readable export it says so and measures nothing.
 
-    With ``$PROOF_PUPPET_URL`` set, the run-level pose block (``report.pose``) is
+    With ``$ARGUS_PROOF_PUPPET_URL`` set, the run-level pose block (``report.pose``) is
     filled from argus-puppet afterwards, outside the lease (puppet takes its own),
     comparing against the training frames under the same readability rule; *priority*
     goes along as ``X-Argus-Priority``. Puppet being down never fails the run.

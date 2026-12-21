@@ -5,9 +5,9 @@ composition, so that every output is the same jump shot with a different person 
 measures that from whole-body keypoints. Proof never imports it (its weights and ONNX Runtime stay in its own
 service, and it takes its own GPU lease): it speaks puppet's wire.
 
-* :class:`PuppetClient` posts to the one service at ``PROOF_PUPPET_URL`` through
+* :class:`PuppetClient` posts to the one service at ``ARGUS_PROOF_PUPPET_URL`` through
   :func:`argus_cortex.net.fetch`: that host is the only one allowed, redirects are not followed, every call has a
-  per-read timeout (``PROOF_PUPPET_TIMEOUT``) and an overall deadline, and a busy 503 is retried a bounded number of
+  per-read timeout (``ARGUS_PROOF_PUPPET_TIMEOUT``) and an overall deadline, and a busy 503 is retried a bounded number of
   times, honouring ``Retry-After``. Proof's GPU priority goes along as ``X-Argus-Priority``. Every document is
   checked for ``puppet_version`` major 1; fields proof doesn't know are ignored.
 * :class:`PoseScorer` poses each output image (``POST /pose``, named ``out-00001.png`` and so on and mapped back to
@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -37,8 +36,13 @@ from urllib.parse import quote
 import structlog
 from argus_cortex.peers import peer_url
 from argus_cortex.pose_wire import Coverage, DistanceQuantiles, PoseSetComparison
+from argus_cortex.settings import Setting
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from argus_proof.declared import (
+    PUPPET_TIMEOUT,
+    PUPPET_URL,
+)
 from argus_proof.models import (
     PoseClosePair,
     PoseComparison,
@@ -57,10 +61,10 @@ if TYPE_CHECKING:
 logger = structlog.get_logger()
 
 # The puppet service (its origin) and per-read timeout, kept in lock-step with .env.example.
-ENV_PUPPET_URL = "PROOF_PUPPET_URL"
-# The suite's name for it: with PROOF_PUPPET_URL unset, argus-cortex reads the suite-wide ARGUS_PUPPET_URL.
+ENV_PUPPET_URL = PUPPET_URL.name
+# The suite's name for it: with ARGUS_PROOF_PUPPET_URL unset, argus-cortex reads the suite-wide ARGUS_PUPPET_URL.
 PUPPET_PEER = "puppet"
-ENV_PUPPET_TIMEOUT = "PROOF_PUPPET_TIMEOUT"
+ENV_PUPPET_TIMEOUT = PUPPET_TIMEOUT.name
 DEFAULT_PUPPET_TIMEOUT = 60.0
 # A call's overall deadline is this many timeouts: a slow drip can't hold a scoring pass for ever.
 DEADLINE_FACTOR = 3.0
@@ -223,9 +227,9 @@ def _first_error(exc: ValidationError) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _float_env(name: str, default: float) -> float:
+def _float_env(setting: Setting, default: float) -> float:
     try:
-        value = float(os.environ.get(name, ""))
+        value = float(setting.get() or "")
     except ValueError:
         return default
     return value if math.isfinite(value) and value > 0 else default
@@ -364,7 +368,7 @@ def _wire_name(prefix: str, index: int, path: Path) -> str:
 
 
 class PoseScorer:
-    """Run-level pose metrics from argus-puppet (``PROOF_PUPPET_URL``); see the module docstring.
+    """Run-level pose metrics from argus-puppet (``ARGUS_PROOF_PUPPET_URL``); see the module docstring.
 
     *client* injects a :class:`PuppetClient` (tests); otherwise one is built per pass from the environment, with the
     pass's priority. Takes no GPU lease itself (puppet leases its own).
@@ -389,11 +393,11 @@ class PoseScorer:
         self._health: PuppetHealth | None = None
 
     def _url(self) -> str:
-        """The service's URL (``PROOF_PUPPET_URL``, else the suite-wide ``ARGUS_PUPPET_URL``), or ``""`` when none
+        """The service's URL (``ARGUS_PROOF_PUPPET_URL``, else the suite-wide ``ARGUS_PUPPET_URL``), or ``""`` when none
         is configured. One that is set but not an absolute http(s) URL raises ``PeerRefused``."""
         if self._base_url is not None:
             return self._base_url.strip()
-        return peer_url(PUPPET_PEER, ENV_PUPPET_URL) or ""
+        return peer_url(PUPPET_PEER, ENV_PUPPET_URL, *PUPPET_URL.aliases) or ""
 
     def is_available(self) -> bool:
         if self._client is not None:
@@ -413,7 +417,7 @@ class PoseScorer:
             if priority is not None:
                 self._client.priority = priority
             return self._client
-        timeout = self._timeout or _float_env(ENV_PUPPET_TIMEOUT, DEFAULT_PUPPET_TIMEOUT)
+        timeout = self._timeout or _float_env(PUPPET_TIMEOUT, DEFAULT_PUPPET_TIMEOUT)
         return PuppetClient(self._url(), timeout=timeout, priority=priority)
 
     def provenance(self) -> ScorerProvenance:

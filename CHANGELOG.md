@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Settings are declared and named `ARGUS_PROOF_*`** ([argus-cortex#409](https://github.com/smk762/argus-cortex/issues/409)).
+  Every proof variable is declared in `argus_proof.declared` and read through `Setting.get()`, so the suite file
+  works for all of them, and `.env.example` is generated from the declarations (CI checks it). The `PROOF_*` names
+  (`PROOF_BACKEND`, `PROOF_MODELS_DIR`, `PROOF_WORKFLOW_TEMPLATE`, `PROOF_REMOTE_*`, `PROOF_LIKENESS_MODEL`,
+  `PROOF_NUDENET_*`, `PROOF_PUPPET_*`, `PROOF_ECHO_*`, `PROOF_CORS_ORIGINS`, `PROOF_TRUSTED_HOSTS`) are now
+  `ARGUS_PROOF_*`. **The old names still work** and log a deprecation once, and a peer URL still falls back to the
+  suite-wide `ARGUS_<PEER>_URL`. `COMFYUI_BASE_URL`, `A1111_BASE_URL`, `ARGUS_GPU_*` and `PROOF_PORT` (compose) keep
+  their names.
+
 ## [0.10.1] - 2026-12-21
 
 ### Added

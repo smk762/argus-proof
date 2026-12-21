@@ -6,7 +6,7 @@ A proof run is a grid of seeds, so its generation work is ``batch`` and preempti
   names (``base_url``; ``None`` means proof's own ``COMFYUI_BASE_URL``);
 * the ``diffusers`` backend renders in this process, so it leases ``in-process`` (kind ``generate-local``);
 * the ``echo`` speech backend holds a lease on the echo engine it speaks through (``speak-xtts`` on ``xtts``,
-  ``speak-qwen`` on ``tts``), and sends the work only to its configured ``PROOF_ECHO_URL``.
+  ``speak-qwen`` on ``tts``), and sends the work only to its configured ``ARGUS_PROOF_ECHO_URL``.
 
 Scoring is the third kind: ``score`` (``in-process``) covers one scoring pass over a run's images with the learned
 scorers (InsightFace, CLIP-IQA, CLIPScore), and is not preemptible (a pass is short and has no seed boundary). It

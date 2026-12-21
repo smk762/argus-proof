@@ -51,7 +51,7 @@ def pose_unmeasurable(pose: PoseReport | None) -> str | None:
     """Why *pose* can't be read (``None`` when it can): no block, too few usable poses, too small a usable share of
     the run, or too few comparable pairs. An unmeasurable pose block is never a pass."""
     if pose is None:
-        return "no pose block (PROOF_PUPPET_URL unset when scored, or a report from before proof 1.10)"
+        return "no pose block (ARGUS_PROOF_PUPPET_URL unset when scored, or a report from before proof 1.10)"
     if pose.usable is None:
         why = pose.provenance.not_checked[0] if pose.provenance.not_checked else "puppet returned no set stats"
         return f"pose not measured: {why}"
