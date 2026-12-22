@@ -72,6 +72,7 @@ def test_the_comfyui_url_is_proofs_own_then_the_suite_wide_one_then_loopback(mon
 def test_the_a1111_url_is_proofs_own_then_the_suite_wide_one_then_loopback(monkeypatch, tmp_path: Path) -> None:  # noqa: ANN001
     """A1111 uses the same peer_url rules as ComfyUI: own variable, suite-wide, then loopback; malformed is refused."""
     from argus_cortex.peers import PeerRefused
+
     from argus_proof.backends import A1111Backend
 
     monkeypatch.setenv("PROOF_MODELS_DIR", str(tmp_path))
