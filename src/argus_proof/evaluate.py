@@ -81,6 +81,8 @@ ENV_COMFYUI_URL = COMFYUI_BASE_URL.name
 COMFYUI_PEER = "comfyui"  # argus-cortex's peer name: ARGUS_COMFYUI_URL is read when COMFYUI_BASE_URL is unset
 DEFAULT_COMFYUI_URL = "http://127.0.0.1:8188"
 ENV_A1111_URL = A1111_BASE_URL.name
+A1111_PEER = "a1111"  # argus-cortex's peer name: ARGUS_A1111_URL is read when A1111_BASE_URL is unset
+DEFAULT_A1111_URL = "http://127.0.0.1:7860"
 ENV_REMOTE_URL = REMOTE_URL.name
 ENV_REMOTE_API_KEY = REMOTE_API_KEY.name
 ENV_REMOTE_ALLOW_HTTP = REMOTE_ALLOW_HTTP.name
@@ -163,6 +165,7 @@ def check_peer_urls() -> None:
     peer_url(NUDENET_PEER, ENV_NUDENET_URL, *NUDENET_URL.aliases)
     peer_url(PUPPET_PEER, ENV_PUPPET_URL, *PUPPET_URL.aliases)
     peer_url(COMFYUI_PEER, ENV_COMFYUI_URL)
+    peer_url(A1111_PEER, ENV_A1111_URL)
     for peer in ECHO_PEERS.values():
         peer_url(peer, ENV_ECHO_URL, *ECHO_URL.aliases)
 
@@ -198,7 +201,8 @@ def backend_from_env(
         return get_backend(
             "a1111",
             resolve_model=models_resolver(models_dir),
-            base_url=A1111_BASE_URL.get() or "http://127.0.0.1:7860",
+            # A1111_BASE_URL, else the suite-wide ARGUS_A1111_URL; a malformed one raises PeerRefused.
+            base_url=peer_url(A1111_PEER, ENV_A1111_URL, default=DEFAULT_A1111_URL),
         )
     if resolved == "diffusers":
         return get_backend("diffusers", resolve_model=models_resolver(models_dir))

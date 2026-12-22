@@ -8,7 +8,7 @@ deprecation warning. Each value comes from the process environment, else the Arg
 
 * the engines' own URLs, ``COMFYUI_BASE_URL`` and ``A1111_BASE_URL``;
 * cortex's (``ARGUS_GPU_*``) and the suite-wide ones: the peers' ``ARGUS_<PEER>_URL`` (``ARGUS_NUDENET_URL``,
-  ``ARGUS_PUPPET_URL``, ``ARGUS_COMFYUI_URL``, ``ARGUS_XTTS_URL``, ``ARGUS_TTS_URL``), which a proof variable
+  ``ARGUS_PUPPET_URL``, ``ARGUS_COMFYUI_URL``, ``ARGUS_A1111_URL``, ``ARGUS_XTTS_URL``, ``ARGUS_TTS_URL``), which a proof variable
   overrides, and ``ARGUS_ECHO_ADMIN_TOKEN``;
 * what a compose file reads, not proof (``PROOF_PORT``).
 """
@@ -170,8 +170,8 @@ COMFYUI_BASE_URL = Setting(
 )
 A1111_BASE_URL = Setting(
     "A1111_BASE_URL",
-    "The AUTOMATIC1111 / SD.Next base URL. Unset: http://127.0.0.1:7860. Leave it unset so a copied .env does not\n"
-    "pin localhost over a host that runs the server elsewhere.",
+    "The AUTOMATIC1111 / SD.Next base URL. Unset: the suite-wide ARGUS_A1111_URL, then http://127.0.0.1:7860. Leave it\n"
+    "unset so a copied .env does not pin localhost over the suite file. A URL that is set but malformed is an error.",
     example="http://127.0.0.1:7860",
     section=_ENGINES,
 )
