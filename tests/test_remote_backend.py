@@ -376,6 +376,7 @@ def test_a_failed_restore_still_restores_the_rest_and_keeps_the_original_error(
     """One os.replace failing during rollback must not skip the remaining restores or hide the original error
     (audit pack-argus-proof-a6afc80422). The backup dir is kept and its location logged."""
     import os
+
     import structlog
 
     out = tmp_path / "run"
@@ -394,9 +395,11 @@ def test_a_failed_restore_still_restores_the_rest_and_keeps_the_original_error(
 
     monkeypatch.setattr(os, "replace", fail_publish_and_manifest_restore)
     events: list = []
-    with structlog.testing.capture_logs() as logs:
-        with pytest.raises(BackendError, match="disk full") as exc_info:
-            RemoteBackend("http://svc", transport=FakeTransport()).generate(_spec([1]), out, events.append)
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(BackendError, match="disk full") as exc_info,
+    ):
+        RemoteBackend("http://svc", transport=FakeTransport()).generate(_spec([1]), out, events.append)
     assert isinstance(exc_info.value.__cause__, OSError)
     assert "disk full" in str(exc_info.value.__cause__)
     assert "restore denied" not in str(exc_info.value)
