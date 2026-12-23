@@ -177,12 +177,27 @@ class RemoteBackend:
         except Exception as exc:
             # Any failure, not only a BackendError (a progress sink that raises mid-run, say): a failed run leaves
             # no orphan image and no manifest of its own, and the original error propagates. Destinations this call
-            # already replaced go back to the bytes moved aside before the replace.
+            # already replaced go back to the bytes moved aside before the replace. One restore failing (the same
+            # filesystem fault, say) must not skip the rest, replace this error (callers record a failed run only
+            # for BackendError), or delete the backup dir that still holds what could not be put back.
             for path in created:
                 path.unlink(missing_ok=True)
+            restore_failed = False
             for held, dest in reversed(replaced):
-                os.replace(held, dest)
-            replaced.clear()
+                try:
+                    os.replace(held, dest)
+                except OSError as restore_exc:
+                    restore_failed = True
+                    backup_dir = backups if backups is not None else held.parent
+                    logger.warning(
+                        "remote.restore_failed",
+                        run_id=spec.run_id,
+                        dest=str(dest),
+                        backups=str(backup_dir),
+                        error=str(restore_exc),
+                    )
+            if not restore_failed:
+                replaced.clear()
             with contextlib.suppress(Exception):
                 emit(ProgressEvent(run_id=spec.run_id, type="error", message=str(exc)))
             raise

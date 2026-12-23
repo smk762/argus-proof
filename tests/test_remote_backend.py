@@ -368,3 +368,52 @@ def test_a_failed_move_restores_destinations_an_earlier_move_replaced(
     assert (out / "run-1-1.png").read_bytes() == b"earlier image"
     assert (out / "manifest.json").read_text() == "earlier manifest"
     assert sorted(p.name for p in out.iterdir()) == ["manifest.json", "run-1-1.png"]
+
+
+def test_a_failed_restore_still_restores_the_rest_and_keeps_the_original_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One os.replace failing during rollback must not skip the remaining restores or hide the original error
+    (audit pack-argus-proof-a6afc80422). The backup dir is kept and its location logged."""
+    import os
+    import structlog
+
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "run-1-1.png").write_bytes(b"earlier image")
+    (out / "manifest.json").write_text("earlier manifest")
+    real = os.replace
+
+    def fail_publish_and_manifest_restore(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        src_path, dst_path = Path(src), Path(dst)
+        if dst_path.name == "manifest.json" and ".remote-staging-" in src_path.parent.name:
+            raise OSError("disk full")
+        if ".remote-backup-" in src_path.parent.name and dst_path.name == "manifest.json":
+            raise OSError("restore denied")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_publish_and_manifest_restore)
+    events: list = []
+    with structlog.testing.capture_logs() as logs:
+        with pytest.raises(BackendError, match="disk full") as exc_info:
+            RemoteBackend("http://svc", transport=FakeTransport()).generate(_spec([1]), out, events.append)
+    assert isinstance(exc_info.value.__cause__, OSError)
+    assert "disk full" in str(exc_info.value.__cause__)
+    assert "restore denied" not in str(exc_info.value)
+    # The image moved aside before the failed publish is put back; the manifest that could not be restored
+    # stays in the backup dir, which is not deleted and is named in the log.
+    assert (out / "run-1-1.png").read_bytes() == b"earlier image"
+    assert not (out / "manifest.json").exists()
+    backups = [p for p in out.iterdir() if p.is_dir() and p.name.startswith(".remote-backup-")]
+    assert len(backups) == 1
+    assert (backups[0] / "manifest.json").read_text() == "earlier manifest"
+    assert sorted(p.name for p in out.iterdir()) == [backups[0].name, "run-1-1.png"]
+    assert events[-1].type == "error"
+    assert "disk full" in events[-1].message
+    assert "restore denied" not in events[-1].message
+    assert any(
+        entry["event"] == "remote.restore_failed"
+        and entry.get("backups") == str(backups[0])
+        and Path(str(entry.get("dest"))).name == "manifest.json"
+        for entry in logs
+    )
