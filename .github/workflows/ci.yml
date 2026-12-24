@@ -69,13 +69,14 @@ jobs:
           OPSEC_DENYLIST: ${{ secrets.OPSEC_DENYLIST }}
 
   # Property-based UI testing (Bombadil, #233) through argus-ci's reusable bombadil.yml: it drives a browser around the
-  # demo's static export at random for 3 minutes (clicks, scrolling, back/reload, resizes) and checks
+  # demo's static export at random for 1 minute (clicks, scrolling, back/reload, resizes) and checks
   # web/bombadil/spec.ts in every state. On a violation it uploads the trace and writes the replay commands to the job
   # summary. Built with `next build` alone, without the CSP step: Bombadil rewrites inline scripts to instrument them,
   # so their sha256 hashes stop matching, the hash CSP blocks them and React never hydrates. The CSP build itself is
   # the `web` job's, and check-static fails any inline styling that CSP blocks. Switch to `npm run build` once
   # bombadil.yml passes `instrument-javascript: files` through.
   # continue-on-error while the spec beds in (about two weeks of runs without a spurious failure, as argus-studio did).
+  # The long run is bombadil-nightly.yml: 45 minutes, every night.
   bombadil:
     uses: smk762/argus-ci/.github/workflows/bombadil.yml@02cc7ae59c58c1136a4e460f4baca9957fd49ff2 # v1.4.0
     with:
@@ -84,7 +85,7 @@ jobs:
       build-command: npx next build
       serve-dir: out
       specification: bombadil/spec.ts
-      time-limit: 3m
+      time-limit: 1m
       # Matches the devDependency that types the spec.
       bombadil-version: 0.7.10
       continue-on-error: true
