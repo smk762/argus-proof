@@ -22,7 +22,8 @@ const PATTERNS = [
 
 /**
  * The private denylist, from the environment (a CI secret, never committed): one term per line or comma. It fails
- * closed: with no terms it throws, unless `OPSEC_NO_DENYLIST=1` opts a local build out explicitly.
+ * closed: with no terms it throws, unless `OPSEC_NO_DENYLIST=1` opts out explicitly: a local build, or ci.yml on a
+ * fork's or Dependabot's pull request, which gets no secrets.
  *
  * @param {Record<string, string | undefined>} [env]
  * @returns {string[]}
