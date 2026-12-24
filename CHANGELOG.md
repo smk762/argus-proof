@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI passes on a fork's or Dependabot's pull request, which GitHub gives no secrets: it warns and checks the demo's
+  export against the built-in opsec patterns only. An empty `OPSEC_DENYLIST` still fails every other run and the deploy.
 - **Settings are declared and named `ARGUS_PROOF_*`** ([argus-cortex#409](https://github.com/smk762/argus-cortex/issues/409)).
   Every proof variable is declared in `argus_proof.declared` and read through `Setting.get()`, so the suite file
   works for all of them, and `.env.example` is generated from the declarations (CI checks it). The `PROOF_*` names

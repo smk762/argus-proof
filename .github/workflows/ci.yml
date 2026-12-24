@@ -64,9 +64,22 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      # check-static needs the private deny-list: without it the build fails. The exceptions are a fork's or
+      # Dependabot's pull request, where GitHub withholds Actions secrets: it warns and checks the built-in patterns,
+      # and the push to dev after a merge runs this again with the secret.
+      - run: |
+          if [ -z "$OPSEC_DENYLIST" ]; then
+            if [ "$NO_SECRETS" != "true" ]; then
+              echo "::error::OPSEC_DENYLIST is empty: the export's opsec check would skip the private deny-list. Set the repo secret."
+              exit 1
+            fi
+            echo "::warning::A fork's or Dependabot's pull request gets no secrets: the export is checked against the built-in patterns only. The push to dev re-checks it."
+            export OPSEC_NO_DENYLIST=1
+          fi
+          npm run build
         env:
           OPSEC_DENYLIST: ${{ secrets.OPSEC_DENYLIST }}
+          NO_SECRETS: ${{ github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' }}
 
   # Property-based UI testing (Bombadil, #233) through argus-ci's reusable bombadil.yml: it drives a browser around the
   # demo's static export at random for 1 minute (clicks, scrolling, back/reload, resizes) and checks
