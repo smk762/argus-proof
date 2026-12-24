@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 - **Settings are declared and named `ARGUS_PROOF_*`** ([argus-cortex#409](https://github.com/smk762/argus-cortex/issues/409)).
   Every proof variable is declared in `argus_proof.declared` and read through `Setting.get()`, so the suite file
   works for all of them, and `.env.example` is generated from the declarations (CI checks it). The `PROOF_*` names
