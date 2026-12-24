@@ -38,7 +38,8 @@ def missing_cuda_libs() -> list[str]:
     against every ``site-packages/nvidia/*/lib`` directory (where ``onnxruntime.preload_dlls()`` looks), so it needs
     no GPU and runs in the image build's smoke test. Empty when onnxruntime-gpu isn't installed (CI's CPU job).
     ``ldd`` is killed if it exceeds ``LDD_TIMEOUT_S``, then waited on again with that same timeout: a child that
-    hangs, or survives the kill, fails the check instead of holding the build forever.
+    hangs, or survives the kill, fails the check instead of holding the build forever. A non-zero ``ldd`` exit
+    also fails the check: its empty map would otherwise report every CUDA library as present.
     """
     try:
         importlib.metadata.distribution("onnxruntime-gpu")
@@ -66,7 +67,7 @@ def missing_cuda_libs() -> list[str]:
         env=env,
     )
     try:
-        out, _err = proc.communicate(timeout=LDD_TIMEOUT_S)
+        out, err = proc.communicate(timeout=LDD_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         proc.kill()
         with contextlib.suppress(subprocess.TimeoutExpired):
@@ -75,6 +76,10 @@ def missing_cuda_libs() -> list[str]:
             if stream is not None:
                 stream.close()
         return ["can't check: ldd timed out"]
+    if proc.returncode != 0:
+        # ldd exited non-zero with little or no stdout (wrong architecture, corrupt .so, ldd itself erroring): parse
+        # nothing, since an empty map would report every CUDA library as present.
+        return [f"can't check: ldd failed (rc={proc.returncode}, stderr={err.strip()})"]
     return [m for m in re.findall(r"^\s*(\S+) => not found", out, re.MULTILINE) if m not in HOST_LIBS]
 
 
