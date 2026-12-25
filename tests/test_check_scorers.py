@@ -116,6 +116,17 @@ def test_a_child_that_survives_kill_is_not_waited_on_forever(
         _stop(pidfile)
 
 
+def test_an_ldd_that_exits_non_zero_fails_the_check_instead_of_passing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check_scorers: ModuleType
+) -> None:
+    """ldd can exit non-zero with no stdout (wrong arch, corrupt .so). Parsing that empty map would false-pass."""
+    body = "#!/bin/sh\necho 'not a dynamic executable' >&2\nexit 1\n"
+    _install(tmp_path, monkeypatch, check_scorers, body)
+    libs = check_scorers.missing_cuda_libs()
+    assert len(libs) == 1
+    assert libs[0].startswith("can't check: ldd failed (rc=1, stderr=")
+
+
 def test_libraries_ldd_cannot_find_are_still_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check_scorers: ModuleType
 ) -> None:
