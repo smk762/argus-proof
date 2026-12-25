@@ -37,18 +37,6 @@
  ],
  "entries": [
   {
-   "rule": "agent-instruction-owners",
-   "path": ".cursor/rules/agent-coding-packs.mdc",
-   "text": "---",
-   "count": 1
-  },
-  {
-   "rule": "agent-instruction-owners",
-   "path": "AGENTS.md",
-   "text": "<!-- ai-audit:agent-packs:start -->",
-   "count": 1
-  },
-  {
    "rule": "entrypoints-on-top",
    "path": "src/argus_proof/cli.py",
    "text": "\"\"\"argus-proof CLI \u2014 ``inspect``, ``run``, ``score``, ``report``, ``serve`` and friends.",
