@@ -1102,7 +1102,7 @@ def create_app(
         """Apply a reviewer's ratings + reject reasons and return the recomputed
         report (aggregate pass-rate and verdict fold the human decisions in)."""
         try:
-            return store.review(run_id, request)
+            return await run_in_threadpool(store.review, run_id, request)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"no report for run {run_id!r}") from exc
         except ProofError as exc:
@@ -1114,7 +1114,7 @@ def create_app(
         return the report with the refinement layer added — first-pass ratings,
         aggregate, and verdict are left unchanged. ``rank: null`` retracts."""
         try:
-            return store.refine(run_id, request)
+            return await run_in_threadpool(store.refine, run_id, request)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"no report for run {run_id!r}") from exc
         except ProofError as exc:

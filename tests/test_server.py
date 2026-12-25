@@ -323,6 +323,24 @@ def test_hitl_recomputes_verdict(report_client: TestClient) -> None:
     assert report_client.get("/report/run-1").json()["verdict"]["passed"] is True
 
 
+def test_review_and_refine_use_threadpool_for_blocking_store(report_client: TestClient, monkeypatch) -> None:  # noqa: ANN001
+    import importlib
+
+    server_app = importlib.import_module("argus_proof.server.app")
+    calls: list[str] = []
+    original = server_app.run_in_threadpool
+
+    async def dispatch(fn, *args, **kwargs):  # noqa: ANN001
+        calls.append(fn.__name__)
+        return await original(fn, *args, **kwargs)
+
+    monkeypatch.setattr(server_app, "run_in_threadpool", dispatch)
+    report_client.put("/report/run-1", json=_report("run-1"))
+    assert report_client.post("/report/run-1/hitl", json={"updates": []}).status_code == 200
+    assert report_client.post("/report/run-1/refine", json={"updates": []}).status_code == 200
+    assert calls == ["review", "refine"]
+
+
 def test_hitl_missing_report_404(report_client: TestClient) -> None:
     resp = report_client.post("/report/nope/hitl", json={"updates": []})
     assert resp.status_code == 404
