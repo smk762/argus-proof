@@ -1048,6 +1048,7 @@ def create_app(
         _require_safe(run_id, "run_id")
         _load_report(run_id)
         run_dir = _runs_root() / run_id
+        # nosemgrep: request-path-to-fs - _require_safe refused any run_id that is not one safe segment
         if not (run_dir / MANIFEST_NAME).is_file():
             raise HTTPException(
                 status_code=410,
