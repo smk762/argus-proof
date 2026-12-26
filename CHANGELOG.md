@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   suite-wide `ARGUS_<PEER>_URL`. `COMFYUI_BASE_URL`, `A1111_BASE_URL`, `ARGUS_GPU_*` and `PROOF_PORT` (compose) keep
   their names.
 
+### Fixed
+
+- `argus-proof gate` refuses an empty run (0 images) whatever the thresholds, and an unsafe-rate ceiling fails on a
+  report with no images instead of reading it as 0% unsafe.
+- The leak check counts training faces with a degenerate embedding in `not_checked` instead of dropping them.
+- Purging a run in the moment it finishes frees its `run_id` at once.
+
 ## [0.10.1] - 2026-12-21
 
 ### Added

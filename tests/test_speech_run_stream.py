@@ -90,7 +90,7 @@ def test_a_speech_run_generates_the_grid_and_ends_generated(speech: dict) -> Non
     assert manifest.references_manifest.endswith("voice-held/speech_manifest.jsonl")
     assert sorted(p.name for p in run_dir.glob("*.wav")) == sorted(f"{c.item_id}.wav" for c in manifest.clips)
     assert speech["echo"].clones == {}
-    # No report: nothing is scored until #119.
+    # A speech run stores clips and a manifest, never an image EvalReport (ADR 0015).
     assert speech["client"].get("/report/speech-1").status_code == 404
 
 

@@ -175,12 +175,17 @@ class RunLogs:
             return self._logs.get(run_id)
 
     def forget(self, run_id: str | None = None) -> None:
-        """Drop *run_id*'s log, or every log when it is ``None``, if its run has ended (a purge)."""
+        """Drop *run_id*'s log, or every log when it is ``None`` (a purge).
+
+        The caller holds the claim on what it forgets, so no run is writing to it. The log may still be open: a
+        worker releases its claim just before it closes the log, and keeping that log would refuse the purged id
+        until it expires. Its watchers hold the log itself, so they still see it close.
+        """
         with self._lock:
-            for key in [run_id] if run_id is not None else list(self._logs):
-                log = self._logs.get(key)
-                if log is not None and log.finished:
-                    del self._logs[key]
+            if run_id is None:
+                self._logs.clear()
+            else:
+                self._logs.pop(run_id, None)
 
     def _prune(self) -> None:
         now = self._clock()

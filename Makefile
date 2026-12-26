@@ -37,5 +37,5 @@ web-install:  ## Install the demo site's dependencies (web/)
 pages: web-install  ## Static export of the recorded tape to web/out/, with a hash CSP on every page
 	cd web && npm run build
 
-shared-check:  ## The vendored Dragonhound shared layer is unedited and matches the published v1 manifest
+shared-check:  ## The vendored Dragonhound shared layer is unedited (a newer published version only warns)
 	node web/vendor/dh/sync-shared.mjs --check . --against https://dragonhound.dev/brand/v1/manifest.json --allow-outdated

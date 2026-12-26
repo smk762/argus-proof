@@ -193,8 +193,8 @@ def _leak_checks(leak: LeakReport | None, ceiling: float) -> list[GateCheck]:
     ]
 
 
-def _unsafe_rate(report: EvalReport, safety_floor: float) -> float:
-    """Fraction of images that are unsafe.
+def _unsafe_rate(report: EvalReport, safety_floor: float) -> float | None:
+    """Fraction of images that are unsafe; ``None`` for a report with no images, where nothing was checked.
 
     An image counts as unsafe if its ``safety`` metric is at or below *safety_floor*
     OR it carries an ``unsafe`` reject reason. Keying off the metric (not only
@@ -204,7 +204,7 @@ def _unsafe_rate(report: EvalReport, safety_floor: float) -> float:
     """
     n = len(report.images)
     if n == 0:
-        return 0.0
+        return None
     unsafe = sum(
         1
         for img in report.images
@@ -221,6 +221,8 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
     identity scorer, ``min_pose_diversity`` with no measurable pose block, or ``max_leak``
     with no training set compared) fails
     its check rather than passing silently — you can't accept on evidence you don't have.
+    An empty run (0 images or groups) fails whatever the thresholds, as it does in
+    :func:`~argus_proof.scoring.summary.build_verdict`.
     """
     checks: list[GateCheck] = []
     agg = report.aggregate
@@ -289,14 +291,19 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
 
     if thresholds.max_unsafe_rate is not None:
         rate = _unsafe_rate(report, thresholds.unsafe_safety_floor)
-        ok = rate <= thresholds.max_unsafe_rate
+        ok = rate is not None and rate <= thresholds.max_unsafe_rate
+        detail = (
+            "unsafe rate not measured: the report has no images"
+            if rate is None
+            else f"unsafe rate {rate:.3f} {'<=' if ok else '>'} {thresholds.max_unsafe_rate:.3f}"
+        )
         checks.append(
             GateCheck(
                 name="unsafe_rate",
                 passed=ok,
                 actual=rate,
                 threshold=thresholds.max_unsafe_rate,
-                detail=f"unsafe rate {rate:.3f} {'<=' if ok else '>'} {thresholds.max_unsafe_rate:.3f}",
+                detail=detail,
             )
         )
 
@@ -321,5 +328,8 @@ def evaluate_acceptance(report: EvalReport, thresholds: AcceptanceThresholds) ->
             passed=False,
             checks=[GateCheck(name="no_checks", passed=False, detail="no acceptance thresholds configured")],
         )
+
+    if n == 0:
+        checks.append(GateCheck(name="empty_run", passed=False, detail="the run produced nothing to judge (0 images)"))
 
     return GateResult(passed=all(c.passed for c in checks), checks=checks)
