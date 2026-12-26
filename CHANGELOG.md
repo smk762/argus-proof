@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- CI checks the branch rules (argus-ci's `branch-rules.yml`): only this repo's `dev` merges into `main`, and `main` is
+  never ahead of `dev`.
+- A nightly 45-minute Bombadil run on `dev`. The run on each pull request is now one minute instead of three.
+- `CODEOWNERS` for the workflows, the agent instructions, `INVARIANTS.md` and the release checks.
+
 ### Changed
 
+- **The A1111 backend falls back to the suite-wide `ARGUS_A1111_URL`** when `A1111_BASE_URL` is unset, and a malformed
+  URL is an error at startup, as for ComfyUI.
+- The demo deploys from the `cloudflare-pages` environment, which holds the Cloudflare secrets.
 - CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 - CI passes on a fork's or Dependabot's pull request, which GitHub gives no secrets: it warns and checks the demo's
   export against the built-in opsec patterns only. An empty `OPSEC_DENYLIST` still fails every other run and the deploy.
@@ -27,6 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   report with no images instead of reading it as 0% unsafe.
 - The leak check counts training faces with a degenerate embedding in `not_checked` instead of dropping them.
 - Purging a run in the moment it finishes frees its `run_id` at once.
+- A remote run that fails still restores every other image it had replaced when one restore fails, and reports the
+  original error.
+- Saving a HITL review or a refinement no longer blocks the server's other requests.
+- `scripts/check_scorers.py` fails when `ldd` fails, instead of reporting every CUDA library as present.
+- The demo's opsec check catches private IPv6 addresses ending in `::` and Windows home paths in any case of `Users`,
+  and its CSP check refuses sources open to every host, such as `https://*` and `*:443`.
+
+### Security
+
+- `minimatch` 11.0.26 in the demo's lockfile (GHSA-3924-r96c-gp9w; a lint-time dependency only).
 
 ## [0.10.1] - 2026-12-21
 
