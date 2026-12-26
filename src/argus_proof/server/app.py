@@ -510,13 +510,13 @@ def create_app(
     def _serve_run_image(run_id: str, image_id: str) -> FileResponse:
         """Serve <runs_root>/<run_id>/<image_id>.<ext> (ids only, never paths).
 
-        ``image_id`` is validated here — not just at the route — so every caller,
-        including ones that resolve it from a stored report (``image_at``), is
-        held to the strict filename charset and can't join a traversal path under
+        Both ids are validated here — not just at the route — so every caller,
+        including ones that resolve ``image_id`` from a stored report (``image_at``),
+        is held to the strict filename charset and can't join a traversal path under
         the runs root.
         """
         _require_safe(image_id, "image_id")
-        run_dir = _runs_root() / run_id
+        run_dir = _runs_root() / safe_name(run_id, label="run_id")
         for suffix, media_type in _IMAGE_MEDIA.items():
             path = run_dir / f"{image_id}{suffix}"
             if path.is_file():
@@ -1047,8 +1047,7 @@ def create_app(
         """
         _require_safe(run_id, "run_id")
         _load_report(run_id)
-        run_dir = _runs_root() / run_id
-        # nosemgrep: request-path-to-fs - _require_safe refused any run_id that is not one safe segment
+        run_dir = _runs_root() / safe_name(run_id, label="run_id")
         if not (run_dir / MANIFEST_NAME).is_file():
             raise HTTPException(
                 status_code=410,

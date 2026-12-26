@@ -59,12 +59,6 @@
    "path": "src/argus_proof/reports.py",
    "text": "return self.root / f\"{run_id}.json\"",
    "count": 1
-  },
-  {
-   "rule": "inter-path-join",
-   "path": "src/argus_proof/server/app.py",
-   "text": "run_dir = _runs_root() / run_id",
-   "count": 2
   }
  ]
 }
