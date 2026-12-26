@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
-from workflowharness import WORKFLOWS, load, run_step, workflow_files
+from workflowharness import WORKFLOWS, condition, load, run_step, workflow_files
+
+
+def test_string_comparisons_ignore_case_as_github_does() -> None:
+    github = {"event_name": "Push", "ref": "refs/heads/Dev", "repository": "smk762/argus-proof", "event": {}}
+    assert condition("github.event_name == 'push'", github) is True
+    assert condition("github.ref == 'refs/heads/dev'", github) is True
+    assert condition("github.ref != 'refs/heads/main'", github) is True
 
 
 def test_both_workflow_extensions_are_checked(tmp_path: Path) -> None:
@@ -61,3 +69,48 @@ def test_a_stale_commit_skips_every_step_after_the_tip_check() -> None:
     plan = next(i for i, s in enumerate(steps) if s.get("id") == "plan")
     assert plan > fresh and steps[plan]["if"] == "steps.fresh.outputs.stale != 'true'"
     assert all(s.get("if") == "steps.plan.outputs.go == 'true'" for s in steps[plan + 1 :])
+
+
+def _web_build_step() -> dict:
+    return next(s for s in load("ci.yml")["jobs"]["web"]["steps"] if "npm run build" in s.get("run", ""))
+
+
+def _pull_request(*, fork: bool, author: str) -> dict:
+    return {"event": {"pull_request": {"head": {"repo": {"fork": fork}}, "user": {"login": author}}}}
+
+
+# Stands in for the build: records that it ran, and whether it was told to go without the deny-list.
+_NPM = 'echo "ran=$*" >> "$GITHUB_OUTPUT"; echo "no_denylist=${OPSEC_NO_DENYLIST:-}" >> "$GITHUB_OUTPUT"'
+
+
+@pytest.mark.parametrize(
+    ("github", "withheld"),
+    [
+        (_pull_request(fork=True, author="someone"), True),
+        (_pull_request(fork=False, author="dependabot[bot]"), True),
+        (_pull_request(fork=False, author="smk762"), False),
+        ({"event_name": "push", "event": {}}, False),
+    ],
+    ids=["fork", "dependabot", "own-branch", "push"],
+)
+def test_only_a_forks_or_dependabots_pull_request_builds_without_the_deny_list(
+    tmp_path: Path, github: dict, withheld: bool
+) -> None:
+    # GitHub gives those two no secrets. Any other run with an empty deny-list means the secret is gone, and fails.
+    step = _web_build_step()
+    assert step["env"]["OPSEC_DENYLIST"] == "${{ secrets.OPSEC_DENYLIST }}"
+    no_secrets = condition(step["env"]["NO_SECRETS"].removeprefix("${{").removesuffix("}}").strip(), github)
+    assert no_secrets is withheld
+    env = {"OPSEC_DENYLIST": "", "NO_SECRETS": str(no_secrets).lower()}
+    if withheld:
+        assert run_step(step["run"], tmp_path, env, {"npm": _NPM}) == {"ran": "run build", "no_denylist": "1"}
+    else:
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_step(step["run"], tmp_path, env, {"npm": _NPM})
+        assert "::error::OPSEC_DENYLIST is empty" in failed.value.stdout
+        assert (tmp_path / "github_output").read_text(encoding="utf-8") == ""
+
+
+def test_a_build_with_the_deny_list_uses_it(tmp_path: Path) -> None:
+    env = {"OPSEC_DENYLIST": "a-term", "NO_SECRETS": "false"}
+    assert run_step(_web_build_step()["run"], tmp_path, env, {"npm": _NPM}) == {"ran": "run build", "no_denylist": ""}

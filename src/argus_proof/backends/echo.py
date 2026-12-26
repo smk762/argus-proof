@@ -1,13 +1,13 @@
 """Speech sample grids through argus-echo (#118): every prompt in every held-out reference voice at every seed.
 
 Proof speaks echo's HTTP API (echo's docs/api.md) and never imports the ``argus-echo`` package, whose argus-cortex pin
-would come with it. Only the configured ``PROOF_ECHO_URL`` is called: argus-cortex's fetch policy allows that one
+would come with it. Only the configured ``ARGUS_PROOF_ECHO_URL`` is called: argus-cortex's fetch policy allows that one
 host, and redirects are never followed.
 
 One run, on one engine (XTTS-v2 or Qwen3-TTS):
 
 1. ``GET /health``: the engine, its image identity and the selected checkpoint.
-2. ``POST /admin/load`` (``PROOF_ECHO_ADMIN_TOKEN``) when the run's checkpoint isn't the selected one; the
+2. ``POST /admin/load`` (``ARGUS_PROOF_ECHO_ADMIN_TOKEN``) when the run's checkpoint isn't the selected one; the
    previous selection is restored when the run ends.
 3. ``POST /clone-voice`` once per reference clip, under an id derived from the run (``proof-<hash>-r<n>``), speaking
    it by the ``voice_clone_id`` echo answers with; every clone is deleted when the run ends, failed runs included,
@@ -26,7 +26,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import secrets
 import struct
 import time
@@ -37,8 +36,9 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 import structlog
-from argus_cortex import settings
+from argus_cortex.hashing import sha256_cached
 from argus_cortex.peers import PeerRefused, peer_env, peer_url
+from argus_cortex.settings import Setting
 
 from argus_proof import __version__, gpu
 from argus_proof.backends.base import (
@@ -48,7 +48,13 @@ from argus_proof.backends.base import (
     mark_failed,
     write_manifest,
 )
-from argus_proof.hashing import sha256_cached
+from argus_proof.declared import (
+    ECHO_ADMIN_TOKEN,
+    ECHO_IMAGE,
+    ECHO_TIMEOUT,
+    ECHO_URL,
+    SUITE_ECHO_ADMIN_TOKEN,
+)
 from argus_proof.models import (
     EchoImage,
     GeneratedClip,
@@ -64,13 +70,13 @@ from argus_proof.service_origin import service_origin
 
 logger = structlog.get_logger()
 
-ENV_ECHO_URL = "PROOF_ECHO_URL"
+ENV_ECHO_URL = ECHO_URL.name
 # The names of the environment variables the admin token is read from, not a token: the value is never in code.
-ENV_ECHO_ADMIN_TOKEN = "PROOF_ECHO_ADMIN_TOKEN"  # nosec B105
+ENV_ECHO_ADMIN_TOKEN = ECHO_ADMIN_TOKEN.name  # nosec B105
 # The suite-wide copy of echo's ARGUS_ADMIN_TOKEN, so a host keeps one in its suite file (#170).
-ENV_SUITE_ECHO_ADMIN_TOKEN = "ARGUS_ECHO_ADMIN_TOKEN"  # nosec B105
-ENV_ECHO_IMAGE = "PROOF_ECHO_IMAGE"
-ENV_ECHO_TIMEOUT = "PROOF_ECHO_TIMEOUT"
+ENV_SUITE_ECHO_ADMIN_TOKEN = SUITE_ECHO_ADMIN_TOKEN.name  # nosec B105
+ENV_ECHO_IMAGE = ECHO_IMAGE.name
+ENV_ECHO_TIMEOUT = ECHO_TIMEOUT.name
 
 DEFAULT_TIMEOUT = 300.0  # one utterance, long ones included
 MAX_RETRIES = 3  # a busy or out-of-memory 503, honouring Retry-After
@@ -213,9 +219,9 @@ def _lower(headers: Mapping[str, str]) -> dict[str, str]:
     return {str(k).lower(): str(v) for k, v in dict(headers).items()}
 
 
-def _float_env(name: str, default: float) -> float:
+def _float_env(setting: Setting, default: float) -> float:
     try:
-        value = float(os.environ.get(name, ""))
+        value = float(setting.get() or "")
     except ValueError:
         return default
     return value if math.isfinite(value) and value > 0 else default
@@ -260,20 +266,20 @@ class EchoClient:
     def from_env(cls, *, engine: str = "xtts", **kwargs: Any) -> EchoClient:
         """The client for the echo *engine* a run speaks through (:class:`EchoError` when no URL is set, or a bad one).
 
-        ``$PROOF_ECHO_URL`` wins; without it the engine's suite-wide variable is read through argus-cortex's
+        ``$ARGUS_PROOF_ECHO_URL`` (or ``$ARGUS_PROOF_ECHO_URL``) wins; without it the engine's suite-wide variable is read through argus-cortex's
         ``peers`` (``ARGUS_XTTS_URL`` for ``xtts``, ``ARGUS_TTS_URL`` for ``qwen``: see :data:`ECHO_PEERS`).
         """
         peer = ECHO_PEERS.get(engine, ECHO_PEERS["xtts"])
         try:
-            url = peer_url(peer, ENV_ECHO_URL)
+            url = peer_url(peer, ENV_ECHO_URL, *ECHO_URL.aliases)
         except PeerRefused as exc:  # set but malformed: a configuration error, never "not configured"
             raise EchoError(str(exc)) from exc
         if not url:
             raise EchoError(
                 f"set {ENV_ECHO_URL} (or the suite-wide {peer_env(peer)}) to the argus-echo engine to generate speech with"
             )
-        kwargs.setdefault("admin_token", settings.get(ENV_ECHO_ADMIN_TOKEN) or settings.get(ENV_SUITE_ECHO_ADMIN_TOKEN))
-        kwargs.setdefault("timeout", _float_env(ENV_ECHO_TIMEOUT, DEFAULT_TIMEOUT))
+        kwargs.setdefault("admin_token", ECHO_ADMIN_TOKEN.get() or SUITE_ECHO_ADMIN_TOKEN.get())
+        kwargs.setdefault("timeout", _float_env(ECHO_TIMEOUT, DEFAULT_TIMEOUT))
         try:
             return cls(url, **kwargs)
         except ValueError as exc:
@@ -421,7 +427,7 @@ class SpeechResult:
 class EchoBackend:
     """Generates a :class:`~argus_proof.models.SpeechRunSpec` through one argus-echo engine.
 
-    *image* is the engine image reference to record (default ``$PROOF_ECHO_IMAGE``); *coordinator* the GPU lease
+    *image* is the engine image reference to record (default ``$ARGUS_PROOF_ECHO_IMAGE``); *coordinator* the GPU lease
     coordinator (default the ``ARGUS_GPU_*`` environment).
     """
 
@@ -434,7 +440,7 @@ class EchoBackend:
         priority: gpu.PriorityClass = gpu.DEFAULT_PRIORITY,
     ) -> None:
         self.client = client
-        self.image = image if image is not None else (os.environ.get(ENV_ECHO_IMAGE, "").strip() or None)
+        self.image = image if image is not None else (ECHO_IMAGE.get() or None)
         self.coordinator = coordinator
         self.priority = priority
 

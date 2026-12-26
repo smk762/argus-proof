@@ -7,6 +7,7 @@ import statistics
 from pathlib import Path
 
 import pytest
+from argus_cortex.hashing import sha256_cached
 from fakebackend import FakeBackend, save_png
 from test_scorers_identity import FakeEmbedder
 from typer.testing import CliRunner
@@ -14,7 +15,6 @@ from typer.testing import CliRunner
 import argus_proof.evaluate as evaluate
 from argus_proof.acceptance import FACE_LEAK, evaluate_acceptance
 from argus_proof.cli import app
-from argus_proof.hashing import sha256_cached
 from argus_proof.models import (
     AcceptanceThresholds,
     AggregateScores,
@@ -169,6 +169,28 @@ def test_a_degenerate_output_embedding_is_reported_not_read_as_no_face(tmp_path:
         _outputs(tmp_path, ["out-nan", "out-a"]), training=paths, export_dir=export
     )
     assert report.faces == 1 and "leak: 1 output face(s) had a degenerate embedding" in report.not_checked
+
+
+def test_a_degenerate_training_embedding_is_reported_not_read_as_no_face(tmp_path: Path) -> None:
+    # Dropped in silence, it left training_faces short with no trace (audit pack-argus-proof-8a811ec6b2).
+    vectors = {"ana-1": ANA, "bad-nan": [math.nan] * 6, "bad-zero": [0.0] * 6, "scenery": None}
+    export, paths = _export(tmp_path, vectors)
+    note = "leak: 2 training face(s) had a degenerate embedding"
+    for _ in range(2):  # the second pass reads the cache, which must keep the distinction
+        report = LeakScorer(FakeEmbedder({**vectors, "out-a": ANA})).score(
+            _outputs(tmp_path, ["out-a"]), training=paths, export_dir=export
+        )
+        assert report.training_faces == 1 and note in report.not_checked
+
+
+def test_only_degenerate_training_faces_are_not_called_no_face(tmp_path: Path) -> None:
+    vectors = {"bad": [0.0] * 6}
+    export, paths = _export(tmp_path, vectors)
+    report = LeakScorer(FakeEmbedder({**vectors, "out-a": ANA})).score(
+        _outputs(tmp_path, ["out-a"]), training=paths, export_dir=export
+    )
+    assert "leak: no usable face in the training images" in report.not_checked
+    assert "leak: no face found in the training images" not in report.not_checked
 
 
 def test_an_unreadable_training_image_is_skipped_and_counted(tmp_path: Path) -> None:

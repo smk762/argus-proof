@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build && node scripts/csp.mjs out && node scripts/check-static.mjs out",
+    "build": "next build && node scripts/csp.mjs out && node scripts/crawl-files.mjs out && node scripts/check-static.mjs out",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

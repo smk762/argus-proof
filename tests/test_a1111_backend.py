@@ -4,11 +4,11 @@ import base64
 from pathlib import Path
 
 import pytest
+from argus_cortex.hashing import sha256_file
 from pnghelpers import make_png
 
 from argus_proof.backends import A1111Backend, GenBackend, get_backend
 from argus_proof.backends.base import BackendError, make_dir_resolver
-from argus_proof.hashing import sha256_file
 from argus_proof.models import LoRASpec, RunSpec, SamplingParams
 
 

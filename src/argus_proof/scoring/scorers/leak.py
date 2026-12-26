@@ -53,7 +53,7 @@ MAX_TRAINING_IMAGES = 1000
 # when full: a later run re-embeds rather than growing without bound.
 MAX_CACHED_EMBEDDINGS = 50_000
 
-_training_cache: dict[tuple[str, tuple[str, int, int]], np.ndarray | None] = {}
+_training_cache: dict[tuple[str, tuple[str, int, int]], tuple[bool, np.ndarray | None]] = {}
 
 
 def _unit(vec: Sequence[float] | None) -> np.ndarray | None:
@@ -141,12 +141,14 @@ class LeakScorer:
             extra_files=extra_files,
         )
 
-    def _training_vector(self, path: Path) -> np.ndarray | None:
+    def _training_vector(self, path: Path) -> tuple[bool, np.ndarray | None]:
+        """Whether *path* has a face, and its unit vector (``None`` for a face whose embedding is degenerate)."""
         key = (self.embedder.name, _ref_key(path))
         if key not in _training_cache:
             if len(_training_cache) >= MAX_CACHED_EMBEDDINGS:
                 _training_cache.clear()
-            _training_cache[key] = _unit(self.embedder.embed(path))
+            raw = self.embedder.embed(path)
+            _training_cache[key] = (raw is not None, _unit(raw))
         return _training_cache[key]
 
     def score(
@@ -164,8 +166,7 @@ class LeakScorer:
         counted in ``not_checked``; an output that can't be read raises, as every per-image scorer does.
         """
         import numpy as np
-
-        from argus_proof.hashing import sha256_cached
+        from argus_cortex.hashing import sha256_cached
 
         report = LeakReport(
             count=len(images),
@@ -184,9 +185,10 @@ class LeakScorer:
         faces: list[Path] = []
         vectors: list[np.ndarray] = []
         unreadable = 0
+        degenerate_training = 0
         for path in sampled:
             try:
-                vec = self._training_vector(path)
+                has_face, vec = self._training_vector(path)
             except (OSError, ValueError) as exc:  # PIL's UnidentifiedImageError is an OSError
                 unreadable += 1
                 logger.warning("leak.training_unreadable", image=path.name, error=str(exc))
@@ -194,11 +196,19 @@ class LeakScorer:
             if vec is not None:
                 faces.append(path)
                 vectors.append(vec)
+            elif has_face:
+                degenerate_training += 1
         if unreadable:
             report.not_checked.append(f"leak: {unreadable} training image(s) could not be read")
+        if degenerate_training:
+            report.not_checked.append(f"leak: {degenerate_training} training face(s) had a degenerate embedding")
         report.training_faces = len(faces)
         if not faces:
-            report.not_checked.append("leak: no face found in the training images")
+            report.not_checked.append(
+                "leak: no usable face in the training images"
+                if degenerate_training
+                else "leak: no face found in the training images"
+            )
             return report
 
         train = np.stack(vectors)

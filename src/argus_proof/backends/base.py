@@ -15,8 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Protocol, runtime_checkable
 
+from argus_cortex.hashing import sha256_cached
+
 from argus_proof import __version__
-from argus_proof.hashing import sha256_cached
 from argus_proof.models import (
     BackendCapabilities,
     GeneratedImage,

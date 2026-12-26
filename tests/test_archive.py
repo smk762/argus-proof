@@ -4,6 +4,8 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from argus_proof.archive import (
     PASSING_ZIP_NAME,
     REJECT_ARCHIVE_NAME,
@@ -17,6 +19,7 @@ from argus_proof.models import (
     ImageScores,
     MetricScores,
     ModelRef,
+    ProofError,
     RejectArchive,
     RejectReason,
     RunManifest,
@@ -283,6 +286,17 @@ def test_a_zip_member_that_escapes_the_run_dir_is_not_written_there(tmp_path: Pa
     assert (run_dir / "abs.png").read_bytes() == payload
 
 
+def test_rearchive_repairs_a_truncated_restore(tmp_path: Path) -> None:
+    """A leftover partial file at the restore path is replaced with the zip member, not kept as done."""
+    images = gen_images(tmp_path, [1, 2])
+    archive_run(tmp_path, images, report([image_scores(1, True), image_scores(2, True)]), manifest())
+    dest = tmp_path / "run-1-2.png"
+    dest.write_bytes(b"trunc")  # a crash mid-write left a short file where the pending image belongs
+
+    archive_run(tmp_path, images, report([image_scores(1, True), image_scores(2, None)]), manifest())
+    assert dest.read_bytes() == b"fake-png-bytes"
+
+
 def test_rearchive_restores_an_image_sent_back_to_pending(tmp_path: Path) -> None:
     images = gen_images(tmp_path, [1, 2])
     archive_run(tmp_path, images, report([image_scores(1, True), image_scores(2, True)]), manifest())
@@ -293,3 +307,18 @@ def test_rearchive_restores_an_image_sent_back_to_pending(tmp_path: Path) -> Non
         assert zf.namelist() == ["run-1-1.png"]
     assert (tmp_path / "run-1-2.png").read_bytes() == b"fake-png-bytes"
     assert (again.n_passing, again.n_pending) == (1, 1)
+
+
+def test_rearchive_refuses_a_carried_member_bigger_than_the_cap(tmp_path: Path) -> None:
+    """A later archive copies a still-passing image back out of the zip. An inflated member must not be read whole."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    images = gen_images(run_dir, [1])
+    scores = [image_scores(1, True)]
+    archive_run(run_dir, images, report(scores), manifest())
+    zip_path = run_dir / PASSING_ZIP_NAME
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("run-1-1.png", b"\0" * (32 * 1024 * 1024 + 1))
+    with pytest.raises(ProofError, match="over"):
+        archive_run(run_dir, [], report(scores), manifest())
+    assert not zip_path.with_name(zip_path.name + ".tmp").exists()

@@ -16,12 +16,13 @@ concurrency:
 
 jobs:
   ci:
-    uses: smk762/argus-ci/.github/workflows/python-ci.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
+    uses: smk762/argus-ci/.github/workflows/python-ci.yml@dede893964d6c0406293986960d6100953e4a984 # v1.5.0
     with:
       python-versions: '["3.12", "3.13"]'
+      test-workers: 4
       ruff-version: "0.15.16"
       test-extras: "dev,server,cli"
-      post-test: "uv run --no-sync argus-proof schema --check"
+      post-test: "uv run --no-sync argus-proof schema --check && uv run --no-sync python -m argus_cortex.settings --env-example argus_proof.declared:SETTINGS --check"
 
   score-imports:
     # The [score] extra is too heavy for the test job, so it is resolved and
@@ -43,7 +44,7 @@ jobs:
   suite-rules:
     # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
     # existing ones are in .suite-rules-baseline.json, which may only shrink.
-    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@dede893964d6c0406293986960d6100953e4a984 # v1.5.0
 
   # The hosted demo (proof.dragonhound.dev): lint, typecheck and tests for web/, then the static export of the
   # committed tape with a hash CSP on every page and check-static.mjs (every tape image listed and present, no
@@ -64,27 +65,41 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      # check-static needs the private deny-list: without it the build fails. The exceptions are a fork's or
+      # Dependabot's pull request, where GitHub withholds Actions secrets: it warns and checks the built-in patterns,
+      # and the push to dev after a merge runs this again with the secret.
+      - run: |
+          if [ -z "$OPSEC_DENYLIST" ]; then
+            if [ "$NO_SECRETS" != "true" ]; then
+              echo "::error::OPSEC_DENYLIST is empty: the export's opsec check would skip the private deny-list. Set the repo secret."
+              exit 1
+            fi
+            echo "::warning::A fork's or Dependabot's pull request gets no secrets: the export is checked against the built-in patterns only. The push to dev re-checks it."
+            export OPSEC_NO_DENYLIST=1
+          fi
+          npm run build
         env:
           OPSEC_DENYLIST: ${{ secrets.OPSEC_DENYLIST }}
+          NO_SECRETS: ${{ github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' }}
 
   # Property-based UI testing (Bombadil, #233) through argus-ci's reusable bombadil.yml: it drives a browser around the
-  # demo's static export at random for 3 minutes (clicks, scrolling, back/reload, resizes) and checks
+  # demo's static export at random for 1 minute (clicks, scrolling, back/reload, resizes) and checks
   # web/bombadil/spec.ts in every state. On a violation it uploads the trace and writes the replay commands to the job
   # summary. Built with `next build` alone, without the CSP step: Bombadil rewrites inline scripts to instrument them,
   # so their sha256 hashes stop matching, the hash CSP blocks them and React never hydrates. The CSP build itself is
   # the `web` job's, and check-static fails any inline styling that CSP blocks. Switch to `npm run build` once
   # bombadil.yml passes `instrument-javascript: files` through.
   # continue-on-error while the spec beds in (about two weeks of runs without a spurious failure, as argus-studio did).
+  # The long run is bombadil-nightly.yml: 45 minutes, every night.
   bombadil:
-    uses: smk762/argus-ci/.github/workflows/bombadil.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
+    uses: smk762/argus-ci/.github/workflows/bombadil.yml@dede893964d6c0406293986960d6100953e4a984 # v1.5.0
     with:
       working-directory: web
       node-version: "22"
       build-command: npx next build
       serve-dir: out
       specification: bombadil/spec.ts
-      time-limit: 3m
+      time-limit: 1m
       # Matches the devDependency that types the spec.
       bombadil-version: 0.7.10
       continue-on-error: true

@@ -322,7 +322,7 @@
       "type": "object"
     },
     "EchoImage": {
-      "description": "The echo engine image a speech run generated on.\n\n``version`` and ``revision`` are what echo's ``/health`` ``image`` reports (``None`` for a\nlocal build); ``tag`` is the image reference proof was configured with (``PROOF_ECHO_IMAGE``),\nsince a running container can't report its own digest. ``runtime`` is what to compare before claiming two runs\nshould give the same audio.",
+      "description": "The echo engine image a speech run generated on.\n\n``version`` and ``revision`` are what echo's ``/health`` ``image`` reports (``None`` for a\nlocal build); ``tag`` is the image reference proof was configured with (``ARGUS_PROOF_ECHO_IMAGE``),\nsince a running container can't report its own digest. ``runtime`` is what to compare before claiming two runs\nshould give the same audio.",
       "properties": {
         "revision": {
           "anyOf": [

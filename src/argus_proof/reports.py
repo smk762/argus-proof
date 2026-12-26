@@ -25,8 +25,12 @@ try:  # POSIX file locking for read-modify-write updates (issue #34).
 except ImportError:  # pragma: no cover - non-POSIX dev machines lose locking, nothing else
     fcntl = None  # type: ignore[assignment]
 
+from argus_cortex.fs import PathRefused, safe_join
 from pydantic import BaseModel, Field
 
+from argus_proof.declared import (
+    REPORTS_DIR,
+)
 from argus_proof.models import EvalReport, GateConfig, ProofError, RejectReason, ReportSummary
 from argus_proof.scoring.gate import gate_image
 from argus_proof.scoring.summary import summarise
@@ -36,7 +40,7 @@ if TYPE_CHECKING:
 
 # Where reports live when the server/CLI isn't told otherwise. Override per
 # deployment (compose mounts a volume here) with ARGUS_PROOF_REPORTS_DIR.
-ENV_REPORTS_DIR = "ARGUS_PROOF_REPORTS_DIR"
+ENV_REPORTS_DIR = REPORTS_DIR.name
 DEFAULT_REPORTS_DIR = "reports"
 
 
@@ -73,7 +77,7 @@ class HitlRequest(BaseModel):
 
 def reports_root(root: str | os.PathLike[str] | None = None) -> Path:
     """The reports directory: explicit *root* > ``$ARGUS_PROOF_REPORTS_DIR`` > default."""
-    return Path(root or os.environ.get(ENV_REPORTS_DIR, DEFAULT_REPORTS_DIR))
+    return Path(root or REPORTS_DIR.get() or DEFAULT_REPORTS_DIR)
 
 
 def summarise_report(report: EvalReport) -> ReportSummary:
@@ -234,7 +238,10 @@ class ReportStore:
             yield
             return
         self.root.mkdir(parents=True, exist_ok=True)
-        lock_path = self.root / f".{run_id}.lock"
+        try:
+            lock_path = safe_join(self.root, f".{run_id}.lock", label="run_id")
+        except PathRefused as exc:
+            raise ProofError(f"invalid run_id {run_id!r}") from exc
         with open(lock_path, "w", encoding="utf-8") as fh:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             try:

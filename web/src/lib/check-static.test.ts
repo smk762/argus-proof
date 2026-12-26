@@ -295,8 +295,24 @@ describe("check-static", () => {
   });
 
   it("refuses a CSS escape in a style attribute and a <style> block", () => {
-    expect(check(String.raw`<div style="background:url(\68ttps://cdn.example/a.webp)"></div>`)).toMatchObject({ ok: false });
-    expect(check(String.raw`<style>@import "\2f\2f cdn.example/a.css";</style>`)).toMatchObject({ ok: false });
+    // A policy that lets inline styles apply, so the refusal is the foreign load, not the CSP's style ban.
+    const page = (body: string) => ({
+      "index.html": `<html><head><meta http-equiv="Content-Security-Policy" content="${POLICY}; style-src 'self' 'unsafe-inline'"/></head><body>${body}</body></html>`,
+    });
+    const attr = check("", page(String.raw`<div style="background:url(\68ttps://cdn.example/a.webp)"></div>`));
+    expect(attr.ok).toBe(false);
+    expect(attr.output).toContain("loads from another origin");
+    const block = check("", page(String.raw`<style>@import "\2f\2f cdn.example/a.css";</style>`));
+    expect(block.ok).toBe(false);
+    expect(block.output).toContain("loads from another origin");
+  });
+
+  it("reads the first of a repeated CSP directive, as the browser does", () => {
+    const policy = `default-src *; connect-src *; script-src 'sha256-AAAA'; default-src 'self'; connect-src 'self'`;
+    const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head><body></body></html>`;
+    const { ok, output } = check("", { "other.html": page });
+    expect(ok).toBe(false);
+    expect(output).toContain("other.html has no CSP <meta>");
   });
 
   it("passes CSS escapes that stay on this origin", () => {
@@ -349,12 +365,30 @@ describe("check-static", () => {
     ["a connect-src naming another origin", "default-src 'self'; connect-src https://cdn.example; script-src 'sha256-AAAA'"],
     ["an img-src open to https", "default-src 'self'; img-src 'self' https:; script-src 'self' 'sha256-AAAA'"],
     ["a script-src open to a wildcard host", "default-src 'self'; script-src 'sha256-AAAA' https://*.example"],
+    ["a script-src open to every https host", "default-src 'self'; script-src 'sha256-AAAA' https://*"],
+    ["a font-src open to every host on a port", "default-src 'self'; script-src 'sha256-AAAA'; font-src *:443"],
+    ["a frame-src open to every host and port", "default-src 'self'; script-src 'sha256-AAAA'; frame-src http://*:*"],
+    ["a media-src open to every host under a path", "default-src 'self'; script-src 'sha256-AAAA'; media-src https://*/v"],
     ["a font-src open to any host", "default-src 'self'; font-src *; script-src 'sha256-AAAA'"],
+    // audit pack-argus-proof-ecfb4c3a5e: -elem/-attr override script-src/style-src but do not end in -src
+    ["a script-src-elem of any host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem *"],
+    ["a script-src-elem of any https host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem https:"],
+    ["a script-src-elem of a wildcard host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem https://*.example"],
+    ["a script-src-attr of any host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-attr *"],
+    ["a style-src-elem of any host", "default-src 'self'; script-src 'sha256-AAAA'; style-src-elem *"],
+    ["a style-src-attr of any host", "default-src 'self'; script-src 'sha256-AAAA'; style-src-attr *"],
   ])("refuses a page whose CSP has %s", (_, policy) => {
     const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head></html>`;
     const { ok, output } = check("", { "other.html": page });
     expect(ok).toBe(false);
     expect(output).toContain("other.html has no CSP <meta>");
+  });
+
+  it("passes a script-src-elem that stays on this origin", () => {
+    // A closed -elem override is still a fetch directive; only an open source fails the check.
+    const policy = "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem 'self'";
+    const page = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head></html>`;
+    expect(check("", { "other.html": page })).toMatchObject({ ok: true });
   });
 
   it("passes the policy scripts/csp.mjs writes", async () => {

@@ -13,6 +13,7 @@ they need a NudeNet service (``PROOF_NUDENET_URL``) and an argus-puppet service
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import importlib
 import importlib.metadata
@@ -26,6 +27,8 @@ PACKAGES = ("torch", "transformers", "pyiqa", "insightface", "onnxruntime", "PIL
 NEEDS_A_SERVICE = {"safety", "pose"}
 # Libraries the host provides, never a package: the CUDA driver.
 HOST_LIBS = {"libcuda.so.1"}
+# ldd maps one local library. Longer than this is a stuck child, not work.
+LDD_TIMEOUT_S = 30
 
 
 def missing_cuda_libs() -> list[str]:
@@ -34,6 +37,9 @@ def missing_cuda_libs() -> list[str]:
     Without them the provider fails to load and InsightFace (identity) silently runs on CPU (#109). Read with ``ldd``
     against every ``site-packages/nvidia/*/lib`` directory (where ``onnxruntime.preload_dlls()`` looks), so it needs
     no GPU and runs in the image build's smoke test. Empty when onnxruntime-gpu isn't installed (CI's CPU job).
+    ``ldd`` is killed if it exceeds ``LDD_TIMEOUT_S``, then waited on again with that same timeout: a child that
+    hangs, or survives the kill, fails the check instead of holding the build forever. A non-zero ``ldd`` exit
+    also fails the check: its empty map would otherwise report every CUDA library as present.
     """
     try:
         importlib.metadata.distribution("onnxruntime-gpu")
@@ -51,7 +57,29 @@ def missing_cuda_libs() -> list[str]:
         {os.path.dirname(p) for root in roots for p in glob.glob(f"{root}/nvidia/**/lib*.so*", recursive=True)}
     )
     env = {**os.environ, "LD_LIBRARY_PATH": ":".join([*dirs, capi])}
-    out = subprocess.run([ldd, provider], capture_output=True, text=True, env=env, check=False).stdout  # noqa: S603
+    # subprocess.run(timeout=) kills on expiry, then wait()s with no timeout, so a child that survives the kill
+    # still hangs this check. Wait again with a timeout, and don't parse a partial map (that would false-pass).
+    proc = subprocess.Popen(  # noqa: S603 - ldd comes from PATH; provider is the local CUDA library
+        [ldd, provider],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        out, err = proc.communicate(timeout=LDD_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=LDD_TIMEOUT_S)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+        return ["can't check: ldd timed out"]
+    if proc.returncode != 0:
+        # ldd exited non-zero with little or no stdout (wrong architecture, corrupt .so, ldd itself erroring): parse
+        # nothing, since an empty map would report every CUDA library as present.
+        return [f"can't check: ldd failed (rc={proc.returncode}, stderr={err.strip()})"]
     return [m for m in re.findall(r"^\s*(\S+) => not found", out, re.MULTILINE) if m not in HOST_LIBS]
 
 

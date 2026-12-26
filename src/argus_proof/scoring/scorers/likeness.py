@@ -51,7 +51,7 @@ class Dinov2Embedder:
     """Whole-image DINOv2 embeddings via ``transformers``: the L2-normalised CLS token.
 
     *model* is a Hugging Face model id or a local directory saved with
-    ``save_pretrained`` (an offline host points ``PROOF_LIKENESS_MODEL`` at one);
+    ``save_pretrained`` (an offline host points ``ARGUS_PROOF_LIKENESS_MODEL`` at one);
     *revision* pins a Hub commit. Always returns a vector: every image has an
     embedding, so "subject absent" shows as a low cosine rather than ``None``.
     """

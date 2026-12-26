@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from argus_proof.models import EvalReport, GateConfig, ImageScores, MetricScores, ProofError, RejectReason
@@ -51,6 +53,20 @@ def test_list_empty_when_dir_absent(tmp_path) -> None:
 def test_invalid_run_id_rejected(tmp_path, bad: str) -> None:
     with pytest.raises(ProofError):
         ReportStore(tmp_path)._path(bad)
+
+
+def test_update_lock_refuses_symlink_outside_reports_root(tmp_path) -> None:
+    reports = tmp_path / "reports"
+    outside = tmp_path / "outside"
+    reports.mkdir()
+    outside.mkdir()
+    victim = outside / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (reports / ".run-1.lock").symlink_to(victim)
+
+    with pytest.raises(ProofError, match="invalid run_id"):
+        ReportStore(reports).save(_report("run-1"))
+    assert victim.read_text(encoding="utf-8") == "keep"
 
 
 def test_list_skips_unreadable(tmp_path) -> None:
@@ -250,6 +266,30 @@ def test_save_takes_the_run_lock(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     assert held == ["run-1"]
     store.review("run-1", HitlRequest())  # review saves under its own lock without re-taking it
     assert held == ["run-1", "run-1"]
+
+
+def test_a_lock_file_stays_under_the_reports_root(tmp_path) -> None:
+    store = ReportStore(tmp_path)
+    store.save(_report("run-1"))
+    with store._update_lock("run-1"):
+        assert (tmp_path / ".run-1.lock").is_file()
+    with pytest.raises(ProofError, match="invalid run_id"), store._update_lock("../outside"):
+        pass
+    assert not (tmp_path.parent / ".outside.lock").exists()
+    assert not (tmp_path.parent / "..outside.lock").exists()
+
+
+def test_a_lock_symlink_out_of_the_reports_root_is_refused(tmp_path) -> None:
+    """open() follows a lock-file symlink, so a link out of the reports root must be refused before that."""
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    outside = tmp_path / "outside.lock"
+    outside.write_text("keep-me", encoding="utf-8")
+    os.symlink(outside, reports / ".run-1.lock")
+    store = ReportStore(reports)
+    with pytest.raises(ProofError, match="invalid run_id"):
+        store.save(_report("run-1"))
+    assert outside.read_text(encoding="utf-8") == "keep-me"
 
 
 def test_unknown_run_ids_create_no_lock_files(tmp_path) -> None:

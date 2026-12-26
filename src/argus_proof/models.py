@@ -80,7 +80,8 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 # 1.12: additive — PoseComparison.close_excess accepts [-1, 1]: it is a
 #      difference of two shares, negative when outputs sit near training frames
 #      less often than the training frames sit near each other. A 1.11 reader
-#      refuses only that negative value.
+#      refuses only that negative value. (Wrong: puppet clamps it at 0, so the
+#      negative case never arrived; reverted in 1.20.)
 # 1.13: additive — ScorerProvenance.extra_files pins the weights files a scorer
 #      loaded beside model_file (InsightFace's face detector, CLIP-IQA+'s learned
 #      prompts). Identity, CLIPScore and CLIP-IQA now fill model_file too (#105).
@@ -101,10 +102,11 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 #      suggestive, explicit), recorded beside the safety metric and never gated on:
 #      ImageScores.content_rating, ScoredImage.content_rating, and
 #      AggregateScores.content_ratings, the count of rated images per rating.
-# 1.20: PoseComparison.close_excess is back in [0, 1], reverting 1.12's widening. puppet clamps it
+# 1.20: breaking — PoseComparison.close_excess is back in [0, 1], reverting 1.12's widening. puppet clamps it
 #      (max(0, close_share - baseline)) and argus-cortex's pose_wire, the contract, makes it a Unit, so a negative
 #      value never arrived; proof now validates puppet's /compare reply with that model (#217). Every value proof
-#      has written fits, so no stored report changes.
+#      has written fits, so no stored report changes. A reader built against 1.12–1.19 that accepted a negative
+#      value now sees a reply outside [0, 1] as "not checked".
 # 1.21: additive — EvalReport.leak (LeakReport, with LeakMatch and LeakCluster): the training-face leak check, each
 #      output face's nearest training identity by ArcFace cosine (#122). AcceptanceThresholds.max_leak gates its
 #      worst output (off by default; run-level code face_leak), and RunScorerName gains "leak".
@@ -880,7 +882,7 @@ class EvalReport(_Versioned):
     # where the default GateConfig is the only fallback.
     gate: GateConfig | None = None
     # Run-level pose diversity / copying evidence from argus-puppet; None when no
-    # puppet is configured (PROOF_PUPPET_URL) or on a report from before 1.10. A
+    # puppet is configured (ARGUS_PROOF_PUPPET_URL) or on a report from before 1.10. A
     # top-level field, so a HITL re-roll of the aggregate keeps it.
     pose: PoseReport | None = None
     # The training-face leak check (#122); None when it didn't run (no InsightFace here, deselected, or a report
@@ -1249,7 +1251,7 @@ class EchoImage(BaseModel):
     """The echo engine image a speech run generated on.
 
     ``version`` and ``revision`` are what echo's ``/health`` ``image`` reports (``None`` for a
-    local build); ``tag`` is the image reference proof was configured with (``PROOF_ECHO_IMAGE``),
+    local build); ``tag`` is the image reference proof was configured with (``ARGUS_PROOF_ECHO_IMAGE``),
     since a running container can't report its own digest. ``runtime`` is what to compare before claiming two runs
     should give the same audio.
     """

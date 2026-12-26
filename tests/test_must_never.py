@@ -199,10 +199,21 @@ def test_the_image_fetches_no_model_weights() -> None:
     assert "/app/gpu-tenant.yaml" in _copied_to(_dockerfile_stages()[-1]), "the final stage copies no gpu-tenant.yaml"
 
 
+def _copy_source_name(src: str) -> str:
+    """The name a directory COPY/ADD destination takes from *src*.
+
+    ``.`` and ``..`` are directories, not filenames. Joining the basename ``..`` onto the destination
+    walks out of it (``/app/..`` → ``/``); the copy's contents land in the destination itself.
+    """
+    name = posixpath.basename(src.rstrip("/"))
+    return "." if name in (".", "..") else name
+
+
 def _copied_to(stage: Stage) -> set[str]:
     """Where the stage's COPY/ADD instructions put files: a relative destination is under that instruction's WORKDIR,
     and a destination that is a directory (a trailing ``/``, ``.``, the WORKDIR itself, or several sources) takes
-    each source's basename (audit pack-argus-proof-d94a5074a9)."""
+    each source's basename (audit pack-argus-proof-d94a5074a9). A ``.`` or ``..`` source does not change that
+    destination (audit pack-argus-proof-9a7a4f4ca5)."""
     landed: set[str] = set()
     for ins in stage.instructions:
         if ins.keyword not in ("COPY", "ADD") or len(ins.operands) < 2:
@@ -215,14 +226,25 @@ def _copied_to(stage: Stage) -> set[str]:
             raise ValueError(f"COPY/ADD destination {dest!r} could not be expanded: {ins}")
         resolved = posixpath.normpath(posixpath.join(ins.workdir, target))
         is_dir = target.endswith("/") or target in (".", "./") or resolved == ins.workdir or len(sources) > 1
-        landed.update(
-            posixpath.normpath(posixpath.join(resolved, posixpath.basename(src.rstrip("/"))))
-            for src in sources
-            if is_dir
-        )
-        if not is_dir:
+        if is_dir:
+            for src in sources:
+                # Docker copies a directory's contents into the destination, not the directory under its own name
+                # (audit pack-argus-proof-2e69897a82). A file source still lands as dest/basename.
+                if _copy_source_is_dir(src):
+                    landed.add(resolved)
+                else:
+                    landed.add(posixpath.normpath(posixpath.join(resolved, _copy_source_name(src))))
+        else:
             landed.add(resolved)
     return landed
+
+
+def _copy_source_is_dir(src: str) -> bool:
+    """Whether COPY/ADD treats *src* as a directory: a trailing slash, ``.`` / ``..``, or a directory in the tree."""
+    trimmed = src.rstrip("/")
+    if src.endswith("/") or trimmed in {".", "..", ""} or src in {".", "./"}:
+        return True
+    return (ROOT / trimmed).is_dir()
 
 
 def test_the_manifest_is_found_however_its_copy_is_spelled() -> None:
@@ -248,7 +270,15 @@ def test_copied_to_normalizes_dot_and_dotdot_sources() -> None:
     assert _copied_to(stages(head + "COPY . /app\n")[-1]) == {"/app"}
     assert _copied_to(stages(head + "COPY ./ /app/\n")[-1]) == {"/app"}
     assert _copied_to(stages(head + "COPY src/. /app\n")[-1]) == {"/app"}
-    assert _copied_to(stages(head + "COPY .. /app/\n")[-1]) == {"/"}
+    # Destination `/app/` normalizes to `/app`. `..` is a directory source, so it must not walk that
+    # destination up to `/` (audit pack-argus-proof-9a7a4f4ca5).
+    assert _copied_to(stages(head + "COPY .. /app/\n")[-1]) == {"/app"}
+    assert _copied_to(stages(head + "COPY src/.. /app/\n")[-1]) == {"/app"}
+    # `..` elsewhere in the source is normalized to the real basename; it does not change the destination.
+    assert _copied_to(stages(head + "COPY src/../gpu-tenant.yaml /app/\n")[-1]) == {"/app/gpu-tenant.yaml"}
+    # A directory source copies its contents into the destination, not the directory under its own name.
+    assert _copied_to(stages(head + "COPY config/ /app/\n")[-1]) == {"/app"}
+    assert _copied_to(stages(head + "COPY tests/ /app/\n")[-1]) == {"/app"}
 
 
 # Every image a stage may start FROM, by repository (tag and digest stripped): code only.
@@ -469,6 +499,11 @@ def _join_shell_continuations(run: str) -> str:
     return "".join(out)
 
 
+# ``$'...'`` (ANSI-C quoting) is a quote state of its own in the scanners below: unlike in ``'...'``, a backslash
+# escapes, so ``\'`` does not end it (audit pack-argus-proof-0b725df307).
+_ANSI_C_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
 def _paren_body(run: str, start: int) -> tuple[str, int]:
     """The text inside a ``$(`` whose body starts at *start*, and the index just after its closing paren."""
     depth, i, n, quote = 1, start, len(run), ""
@@ -480,6 +515,13 @@ def _paren_body(run: str, start: int) -> tuple[str, int]:
             continue
         if char == "\\" and i + 1 < n:
             i += 2
+            continue
+        if quote == "$'":
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if not quote and run.startswith("$'", i):
+            quote, i = "$'", i + 2
             continue
         if char == "'" and not quote:
             quote, i = "'", i + 1
@@ -511,6 +553,13 @@ def _command_substitutions(run: str) -> list[str]:
         if char == "\\" and i + 1 < n:
             i += 2
             continue
+        if quote == "$'":
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if not quote and run.startswith("$'", i):
+            quote, i = "$'", i + 2
+            continue
         if char == "'" and not quote:
             quote, i = "'", i + 1
             continue
@@ -532,23 +581,143 @@ def _command_substitutions(run: str) -> list[str]:
     return bodies
 
 
+def _strip_shell_comments(text: str) -> str:
+    """Drop shell comments (``#`` at the start of a word, outside quotes) and keep the newline that ends them.
+
+    shlex's default commenters eat that newline, so a later command on the next line is glued on or dropped
+    (audit pack-argus-proof-80db56a08f). A ``#`` mid-word, as in a URL fragment, is not a comment.
+    """
+    out: list[str] = []
+    i, n, quote = 0, len(text), ""
+    while i < n:
+        char = text[i]
+        if quote == "'":
+            out.append(char)
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if char == "\\" and i + 1 < n:
+            out.append(char)
+            out.append(text[i + 1])
+            i += 2
+            continue
+        if quote == "$'":
+            out.append(char)
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if not quote and text.startswith("$'", i):
+            out.append("$'")
+            quote, i = "$'", i + 2
+            continue
+        if char == "'" and not quote:
+            quote, i = "'", i + 1
+            out.append(char)
+            continue
+        if char == '"':
+            quote, i = ("" if quote == '"' else '"'), i + 1
+            out.append(char)
+            continue
+        at_word_start = i == 0 or text[i - 1] in " \t\r\n;&|()<>"
+        if not quote and char == "#" and at_word_start:
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+# Separators only. ``<`` and ``>`` are redirections, not boundaries (pack-argus-proof-75c9091382).
+_SHELL_PUNCTUATION = "();<>|&\n"
+_SHELL_SEPARATORS = frozenset(";|&\n()")
+# A number glued to ``<``/``>`` (``2>/dev/null``) is the fd, not a word. A spaced ``2 >file`` is a word.
+_FD_PREFIX = re.compile(r"(?:^|(?<=[\s;|&()]))\d+(?=[<>])")
+
+
+def _mask_shell_quotes(text: str) -> tuple[str, dict[str, str]]:
+    """Replace quoted spans with placeholders so a quoted ``|`` or ``&&`` is not later read as an operator.
+
+    Each placeholder maps to the quote-stripped span, with the double-quote escapes shlex's posix mode keeps
+    (``\\\\`` and ``\\"`` only). An unclosed quote raises ``ValueError``, as shlex would. Quotes are masked rather
+    than lexing with ``posix=False``, because that mode does not honour quotes that begin mid-word.
+    """
+    out: list[str] = []
+    masked: dict[str, str] = {}
+    i, n = 0, len(text)
+    while i < n:
+        char = text[i]
+        if char == "\\" and i + 1 < n:
+            out.append(text[i : i + 2])
+            i += 2
+            continue
+        ansi_c = text.startswith("$'", i)
+        if char not in "'\"" and not ansi_c:
+            out.append(char)
+            i += 1
+            continue
+        quote, j = ("'", i + 2) if ansi_c else (char, i + 1)
+        content: list[str] = []
+        while j < n and text[j] != quote:
+            if ansi_c and text[j] == "\\" and j + 1 < n:
+                content.append(_ANSI_C_ESCAPES.get(text[j + 1], "\\" + text[j + 1]))
+                j += 2
+                continue
+            if quote == '"' and text[j] == "\\" and j + 1 < n:
+                nxt = text[j + 1]
+                content.append(nxt if nxt in '\\"' else "\\" + nxt)
+                j += 2
+                continue
+            content.append(text[j])
+            j += 1
+        if j >= n:
+            raise ValueError("No closing quotation")
+        key = f"\ue000{len(masked)}\ue001"
+        masked[key] = "".join(content)
+        out.append(key)
+        i = j + 1
+    return "".join(out), masked
+
+
+def _restore_shell_quotes(token: str, masked: dict[str, str]) -> str:
+    return re.sub(r"\ue000\d+\ue001", lambda match: masked[match.group(0)], token)
+
+
 def _commands(run: str) -> list[list[str]]:
     """The simple commands of a RUN's shell line, split at newlines, ``&&``, ``||``, ``;``, ``|`` and the like,
     quoting honoured (a ``useradd`` inside an ``echo '…'`` is not a command). ``$(...)`` and backticks are commands
     too, including inside double quotes, because the shell runs them (audit pack-argus-proof-f6f343174d). An
-    unparseable line raises rather than looking like it ran nothing (audit pack-argus-proof-ef9259fee7)."""
+    unparseable line raises rather than looking like it ran nothing (audit pack-argus-proof-ef9259fee7). Redirections
+    (``>``, ``>>``, ``>&``, ``<&``, a glued ``2>``) are not separators: the operator and its target are dropped, and
+    a quoted ``|`` or ``&&`` does not split (audit pack-argus-proof-75c9091382)."""
     text = _join_shell_continuations(run)
     nested = [command for body in _command_substitutions(text) for command in _commands(body)]
-    lexer = shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
+    text = _strip_shell_comments(text)
     commands: list[list[str]] = [[]]
     try:
+        text, masked = _mask_shell_quotes(text)
+        # Drop the fd only once the quotes are masked, so a quoted ``2>file`` stays a word.
+        text = _FD_PREFIX.sub("", text)
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=_SHELL_PUNCTUATION)
+        lexer.whitespace = " \t\r"
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        pending_redirect = False
         for token in lexer:
-            if token and set(token) <= set(lexer.punctuation_chars):
+            if not token:
+                continue
+            is_operator = set(token) <= set(_SHELL_PUNCTUATION)
+            is_redirect = is_operator and ("<" in token or ">" in token)
+            if pending_redirect and not is_operator:
+                pending_redirect = False
+                continue
+            pending_redirect = False
+            if is_redirect:
+                pending_redirect = True
+            elif is_operator and set(token) <= _SHELL_SEPARATORS:
                 commands.append([])
             else:
-                commands[-1].append(token)
+                commands[-1].append(_restore_shell_quotes(token, masked))
     except ValueError as exc:
         raise ValueError(f"unparseable RUN line: {run!r}") from exc
     return [c for c in commands if c] + nested
@@ -639,6 +808,20 @@ def test_a_root_runtime_user_is_caught_however_it_is_spelled() -> None:
         assert _final_stage_user_problem(good) is None, good
 
 
+def test_an_escaped_quote_in_ansi_c_quoting_does_not_end_it() -> None:
+    # Read as a plain '...', the \\' closed the quote and the rest of the script was tracked inside out: the # in the
+    # quotes became a comment that swallowed the command after it (audit pack-argus-proof-0b725df307).
+    useradd = ["useradd", "--uid", "1000", "proof"]
+    assert _strip_shell_comments("echo $'it\\'s # not' && x # gone") == "echo $'it\\'s # not' && x "
+    assert _commands("echo $'it\\'s # not' && useradd --uid 1000 proof") == [["echo", "it's # not"], useradd]
+    assert _commands("echo $'it\\'s' # don't\nuseradd --uid 1000 proof") == [["echo", "it's"], useradd]
+    assert useradd in _commands("echo $'it\\'s' $(useradd --uid 1000 proof)")
+    nested = _commands("echo $(printf $'a\\')' && useradd --uid 1000 proof)")
+    assert ["printf", "a')"] in nested and useradd in nested
+    # In plain single quotes a backslash is literal, so the quote does end there.
+    assert _commands("echo 'it\\' && useradd --uid 1000 proof") == [["echo", "it\\"], useradd]
+
+
 def test_commands_splits_multiline_run_scripts() -> None:
     assert _commands("apt-get update\nuseradd --uid 1000 proof") == [
         ["apt-get", "update"],
@@ -649,6 +832,47 @@ def test_commands_splits_multiline_run_scripts() -> None:
         ["mkdir", "/x"],
     ]
     assert _commands("useradd \\\n  --uid 1000 proof") == [["useradd", "--uid", "1000", "proof"]]
+    # A trailing comment must not eat the newline, or the next command is glued on or dropped.
+    assert _commands("apt-get install -y curl # deps\nuseradd --uid 1000 proof") == [
+        ["apt-get", "install", "-y", "curl"],
+        ["useradd", "--uid", "1000", "proof"],
+    ]
+    # A mid-word # is not a comment: the rest of the line, including a later command, still counts.
+    assert _commands("curl http://x/#frag && useradd --uid 1000 proof") == [
+        ["curl", "http://x/#frag"],
+        ["useradd", "--uid", "1000", "proof"],
+    ]
+    assert _commands("sed s#a#b# f && useradd --uid 1000 proof") == [
+        ["sed", "s#a#b#", "f"],
+        ["useradd", "--uid", "1000", "proof"],
+    ]
+
+
+def test_redirections_are_not_command_separators() -> None:
+    # A leading redirect used to start a new command whose word 0 was the target, hiding useradd
+    # (pack-argus-proof-75c9091382). The operator and its target are dropped; the command stays one.
+    assert _commands(">/dev/null useradd x") == [["useradd", "x"]]
+    assert _commands("2>/dev/null useradd x") == [["useradd", "x"]]
+    assert _commands("cmd >log arg") == [["cmd", "arg"]]
+    assert _commands("cmd >>log 2>&1 arg <in 3<&0") == [["cmd", "arg"]]
+    assert _commands("useradd --uid 1000 >/dev/null proof") == [["useradd", "--uid", "1000", "proof"]]
+    # A spaced number is an argument, not an fd prefix. A quoted operator is not a separator.
+    assert _commands("echo 2 >log") == [["echo", "2"]]
+    assert _commands("echo '|' useradd") == [["echo", "|", "useradd"]]
+    assert _commands('echo "&&" useradd --uid 1000 proof') == [["echo", "&&", "useradd", "--uid", "1000", "proof"]]
+    # Real separators still split, including next to a redirect.
+    assert _commands(">/dev/null useradd --uid 1000 proof && mkdir /x") == [
+        ["useradd", "--uid", "1000", "proof"],
+        ["mkdir", "/x"],
+    ]
+    assert _commands("true | useradd x || false") == [["true"], ["useradd", "x"], ["false"]]
+    assert _commands("a; b & c |& d") == [["a"], ["b"], ["c"], ["d"]]
+    # The must-never check reads this RUN. A redirect between useradd and its operand, or a glued fd redirect,
+    # must not hide the user the final stage creates.
+    created = "FROM python:3.11-slim\nRUN useradd --uid 1000 >/dev/null proof\nUSER proof\n"
+    assert _final_stage_user_problem(created) is None
+    created_fd = "FROM python:3.11-slim\nRUN useradd 2>/dev/null --uid 1000 proof\nUSER proof\n"
+    assert _final_stage_user_problem(created_fd) is None
 
 
 def test_numeric_user_1000_is_accepted_when_useradd_pins_uid_1000() -> None:

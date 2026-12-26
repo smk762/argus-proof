@@ -226,8 +226,12 @@ export function foreignLoads(html) {
   return hits;
 }
 
-// Sources that let a directive fetch from any host: `*`, a wildcard host, or a bare network scheme.
-const OPEN_SOURCE = /^(?:\*|(?:[a-z][a-z\d+.-]*:\/\/)?\*\..*|(?:https?|wss?|ftp):)$/i;
+// Sources that let a directive fetch from any host: `*` or a wildcard host, with or without a scheme, port or path
+// (`https://*`, `*:443`; audit pack-argus-proof-a5566368ab), or a bare network scheme.
+const OPEN_SOURCE = /^(?:(?:[a-z][a-z\d+.-]*:\/\/)?\*(?:[.:/].*)?|(?:https?|wss?|ftp):)$/i;
+// Every fetch directive, including the element and attribute overrides. `script-src-elem` and `style-src-attr` do not
+// end in "-src", but they replace `script-src` / `style-src` for the elements they cover (audit pack-argus-proof-ecfb4c3a5e).
+const FETCH_DIRECTIVE = /-src(?:-elem|-attr)?$/;
 // Directives whose sources may only be the page's own origin (and local data for images): default-src is what every
 // unset fetch directive falls back to, connect-src is what a script's fetch()/XHR/WebSocket is held to, and img-src
 // covers new Image().src (audit pack-argus-proof-65afffbd62).
@@ -240,7 +244,7 @@ function restrictive(directives) {
     if (sources && !sources.every((src) => allowed.includes(src.toLowerCase()))) return false;
   }
   for (const [name, sources] of directives)
-    if (name.endsWith("-src") && sources.some((src) => OPEN_SOURCE.test(src))) return false;
+    if (FETCH_DIRECTIVE.test(name) && sources.some((src) => OPEN_SOURCE.test(src))) return false;
   return true;
 }
 
@@ -259,13 +263,7 @@ export function hasCspMeta(html) {
     if (rawName.toLowerCase() !== "meta") continue;
     const attrs = attributes(rest);
     if ((attrs.get("http-equiv") ?? "").trim().toLowerCase() !== "content-security-policy") continue;
-    const directives = new Map(
-      (attrs.get("content") ?? "")
-        .split(";")
-        .map((d) => d.trim().split(/\s+/))
-        .filter(([name]) => name)
-        .map(([name, ...sources]) => [name.toLowerCase(), sources]),
-    );
+    const directives = directiveMap(attrs.get("content") ?? "");
     if (
       directives.has("default-src") &&
       (directives.get("script-src") ?? []).some((src) => src.startsWith("'sha256-")) &&
@@ -276,6 +274,18 @@ export function hasCspMeta(html) {
   return false;
 }
 
+/** CSP directives by name. A browser keeps the first occurrence of a repeated name and ignores the rest. */
+function directiveMap(content) {
+  const map = new Map();
+  for (const part of content.split(";")) {
+    const [name, ...sources] = part.trim().split(/\s+/);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!map.has(key)) map.set(key, sources);
+  }
+  return map;
+}
+
 /** The directives of the first CSP `<meta>` in *html*'s `<head>` (names lower-cased), or null when it has none. */
 function cspDirectives(html) {
   const head = /<head\b[^>]*>([\s\S]*?)<\/head\s*>/i.exec(html.replace(/<!--[\s\S]*?-->/g, ""))?.[1] ?? "";
@@ -283,13 +293,7 @@ function cspDirectives(html) {
     if (rawName.toLowerCase() !== "meta") continue;
     const attrs = attributes(rest);
     if ((attrs.get("http-equiv") ?? "").trim().toLowerCase() !== "content-security-policy") continue;
-    return new Map(
-      (attrs.get("content") ?? "")
-        .split(";")
-        .map((d) => d.trim().split(/\s+/))
-        .filter(([name]) => name)
-        .map(([name, ...sources]) => [name.toLowerCase(), sources]),
-    );
+    return directiveMap(attrs.get("content") ?? "");
   }
   return null;
 }

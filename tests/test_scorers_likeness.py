@@ -9,13 +9,13 @@ import math
 from pathlib import Path
 
 import pytest
+from argus_cortex.hashing import sha256_file
 from argus_cortex.taxonomy import TargetProfile
 from test_evaluate import _export, _generated_run
 from test_scorers_identity import FakeEmbedder, gen
 from test_scoring import manifest
 
 import argus_proof.evaluate as evaluate
-from argus_proof.hashing import sha256_file
 from argus_proof.models import GateConfig, ModelRef
 from argus_proof.scoring import ScoreContext, score_run
 from argus_proof.scoring.scorers import (

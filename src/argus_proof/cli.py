@@ -2,7 +2,7 @@
 
 The eval verbs wire the library together: ``run`` expands a prompt grid from a
 curator export and generates it through the configured backend
-(``$PROOF_BACKEND``), ``score`` turns a run dir into a stored
+(``$ARGUS_PROOF_BACKEND``), ``score`` turns a run dir into a stored
 :class:`~argus_proof.models.EvalReport`, ``report`` browses stored reports, and
 ``inspect`` summarises an export or run dir. ``gate`` / ``recommend`` /
 ``experiment`` / ``explore`` / ``schema`` / ``serve`` operate on those artifacts.
@@ -18,6 +18,7 @@ from typing import get_args
 
 import structlog
 from argus_cortex import settings
+from argus_cortex.fs import write_atomic
 
 try:
     import typer
@@ -208,7 +209,9 @@ def run(
         "--text-encoder",
         help="Text encoder file, repeat in slot order (default: Flux t5xxl_fp8_e4m3fn + clip_l, SDXL none)",
     ),
-    backend: str | None = Option(None, "--backend", help="Override $PROOF_BACKEND (comfyui/diffusers/a1111/remote)"),
+    backend: str | None = Option(
+        None, "--backend", help="Override $ARGUS_PROOF_BACKEND (comfyui/diffusers/a1111/remote)"
+    ),
     prefix: str = Option("proof", "--run-prefix", help="run_id prefix for the generated runs"),
     fail_fast: bool = Option(
         False, "--fail-fast", help="Stop at the first failed run instead of generating the rest of the grid"
@@ -397,7 +400,7 @@ def score(
     if missing_required:
         typer.echo(
             f"required scorer(s) unavailable: {', '.join(missing_required)} — install argus-proof[score] "
-            "(and set PROOF_NUDENET_URL for safety, PROOF_PUPPET_URL for pose), or use the -score image",
+            "(and set ARGUS_PROOF_NUDENET_URL for safety, ARGUS_PROOF_PUPPET_URL for pose), or use the -score image",
             err=True,
         )
         raise typer.Exit(2)
@@ -416,7 +419,7 @@ def score(
         typer.echo(
             f"warning: no scorer available for {', '.join(missing)}; those metrics will be empty and their "
             "groups left for review (install argus-proof[score], or use the -score image; safety and pose need "
-            "PROOF_NUDENET_URL and PROOF_PUPPET_URL)",
+            "ARGUS_PROOF_NUDENET_URL and ARGUS_PROOF_PUPPET_URL)",
             err=True,
         )
 
@@ -719,7 +722,7 @@ def explore(
     if ingest is not None:
         try:
             updated = fo_explore.ingest_from_dataset(dataset, report, rater=rater)
-            _write_atomic(ingest, updated.model_dump_json(indent=2) + "\n")
+            write_atomic(ingest, updated.model_dump_json(indent=2) + "\n")
         except (OSError, ProofError) as exc:
             keep_for_retry(f"ingest failed: {exc}")
             raise typer.Exit(2) from exc
@@ -727,22 +730,6 @@ def explore(
             keep_for_retry(f"ingest failed: {exc!r}")
             raise
         typer.echo(f"ingested tags -> {ingest} (verdict: {'pass' if updated.verdict.passed else 'fail'})")
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Write *text* to *path* through a temp file in the same directory, so a failed write leaves the old file whole."""
-    import os
-    import tempfile
-
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    os.close(fd)
-    tmp = Path(tmp_name)
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 DEFAULT_SCHEMA_PATH = Path("schema/proof-wire.schema.json")
@@ -778,7 +765,7 @@ def serve(
     ),
     cors: bool = Option(False, "--cors", help="Enable CORS for the localhost studio frontend (:3000)"),
     cors_origin: list[str] = Option(
-        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or PROOF_CORS_ORIGINS)"
+        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or ARGUS_PROOF_CORS_ORIGINS)"
     ),
     cors_any: bool = Option(
         False, "--cors-any", help="Allow ANY origin to read, credential-less (public demos only; implies CORS)"

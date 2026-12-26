@@ -79,7 +79,10 @@ def test_health_names_the_peer_and_build_it_was_told(monkeypatch, tmp_path) -> N
     assert (body["peer"], body["build"]) == ("proof", "abc1234")
 
 
-@pytest.mark.parametrize("name", ["PROOF_NUDENET_URL", "ARGUS_PUPPET_URL", "COMFYUI_BASE_URL", "ARGUS_TTS_URL"])
+@pytest.mark.parametrize(
+    "name",
+    ["PROOF_NUDENET_URL", "ARGUS_PUPPET_URL", "COMFYUI_BASE_URL", "A1111_BASE_URL", "ARGUS_A1111_URL", "ARGUS_TTS_URL"],
+)
 def test_a_malformed_peer_url_stops_the_server_at_startup(name: str, monkeypatch, tmp_path) -> None:  # noqa: ANN001
     from argus_cortex.peers import PeerRefused
 
@@ -320,6 +323,24 @@ def test_hitl_recomputes_verdict(report_client: TestClient) -> None:
     assert report_client.get("/report/run-1").json()["verdict"]["passed"] is True
 
 
+def test_review_and_refine_use_threadpool_for_blocking_store(report_client: TestClient, monkeypatch) -> None:  # noqa: ANN001
+    import importlib
+
+    server_app = importlib.import_module("argus_proof.server.app")
+    calls: list[str] = []
+    original = server_app.run_in_threadpool
+
+    async def dispatch(fn, *args, **kwargs):  # noqa: ANN001
+        calls.append(fn.__name__)
+        return await original(fn, *args, **kwargs)
+
+    monkeypatch.setattr(server_app, "run_in_threadpool", dispatch)
+    report_client.put("/report/run-1", json=_report("run-1"))
+    assert report_client.post("/report/run-1/hitl", json={"updates": []}).status_code == 200
+    assert report_client.post("/report/run-1/refine", json={"updates": []}).status_code == 200
+    assert calls == ["review", "refine"]
+
+
 def test_hitl_missing_report_404(report_client: TestClient) -> None:
     resp = report_client.post("/report/nope/hitl", json={"updates": []})
     assert resp.status_code == 404
@@ -473,6 +494,14 @@ def test_export_reads_stay_off_the_event_loop(suite_client: TestClient, monkeypa
 def test_list_exports_unconfigured_is_empty(report_client: TestClient, monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.delenv("ARGUS_PROOF_EXPORTS_DIR", raising=False)
     assert report_client.get("/exports").json() == {"exports": []}
+
+
+def test_list_models_runs_off_the_event_loop(tmp_path) -> None:  # noqa: ANN001
+    import inspect
+
+    app = create_app(open_without_token=True, reports_dir=str(tmp_path))
+    route = next(r for r in app.routes if getattr(r, "path", None) == "/models")
+    assert not inspect.iscoroutinefunction(route.endpoint)
 
 
 def test_list_models(monkeypatch, tmp_path, report_client: TestClient) -> None:  # noqa: ANN001

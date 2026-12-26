@@ -69,6 +69,28 @@ def test_the_comfyui_url_is_proofs_own_then_the_suite_wide_one_then_loopback(mon
         backend_from_env("comfyui")
 
 
+def test_the_a1111_url_is_proofs_own_then_the_suite_wide_one_then_loopback(monkeypatch, tmp_path: Path) -> None:  # noqa: ANN001
+    """A1111 uses the same peer_url rules as ComfyUI: own variable, suite-wide, then loopback; malformed is refused."""
+    from argus_cortex.peers import PeerRefused
+
+    from argus_proof.backends import A1111Backend
+
+    monkeypatch.setenv("PROOF_MODELS_DIR", str(tmp_path))
+    monkeypatch.delenv("A1111_BASE_URL", raising=False)
+    monkeypatch.delenv("ARGUS_A1111_URL", raising=False)
+    backend = backend_from_env("a1111")
+    assert isinstance(backend, A1111Backend)
+    assert backend.transport.base == "http://127.0.0.1:7860"
+    monkeypatch.setenv("ARGUS_A1111_URL", "http://suite.test:7860")
+    assert backend_from_env("a1111").transport.base == "http://suite.test:7860"
+    monkeypatch.setenv("A1111_BASE_URL", "http://own.test:7860")
+    assert backend_from_env("a1111").transport.base == "http://own.test:7860"
+    monkeypatch.setenv("A1111_BASE_URL", "made-up-host:7860")
+    with pytest.raises(PeerRefused, match="A1111_BASE_URL") as refused:
+        backend_from_env("a1111")
+    assert "made-up-host" not in str(refused.value)
+
+
 def test_backend_from_env_needs_models_dir(monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.delenv("PROOF_MODELS_DIR", raising=False)
     with pytest.raises(EvaluateError, match="PROOF_MODELS_DIR"):

@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-26
+
+### Security
+
+- `minimatch` 11.0.26 in the demo's lockfile (GHSA-3924-r96c-gp9w; a lint-time dependency only).
+
+### Added
+
+- CI checks the branch rules (argus-ci's `branch-rules.yml`): only this repo's `dev` merges into `main`, and `main` is
+  never ahead of `dev`.
+- A nightly 45-minute Bombadil run on `dev`. The run on each pull request is now one minute instead of three.
+- `CODEOWNERS` for the workflows, the agent instructions, `INVARIANTS.md` and the release checks.
+- The hosted demo serves `robots.txt` and `sitemap.xml`; the sitemap lists each page's canonical link.
+
+### Changed
+
+- **The A1111 backend falls back to the suite-wide `ARGUS_A1111_URL`** when `A1111_BASE_URL` is unset, and a malformed
+  URL is an error at startup, as for ComfyUI.
+- The demo deploys from the `cloudflare-pages` environment, which holds the Cloudflare secrets.
+- CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
+- CI passes on a fork's or Dependabot's pull request, which GitHub gives no secrets: it warns and checks the demo's
+  export against the built-in opsec patterns only. An empty `OPSEC_DENYLIST` still fails every other run and the deploy.
+- **Settings are declared and named `ARGUS_PROOF_*`** ([argus-cortex#409](https://github.com/smk762/argus-cortex/issues/409)).
+  Every proof variable is declared in `argus_proof.declared` and read through `Setting.get()`, so the suite file
+  works for all of them, and `.env.example` is generated from the declarations (CI checks it). The `PROOF_*` names
+  (`PROOF_BACKEND`, `PROOF_MODELS_DIR`, `PROOF_WORKFLOW_TEMPLATE`, `PROOF_REMOTE_*`, `PROOF_LIKENESS_MODEL`,
+  `PROOF_NUDENET_*`, `PROOF_PUPPET_*`, `PROOF_ECHO_*`, `PROOF_CORS_ORIGINS`, `PROOF_TRUSTED_HOSTS`) are now
+  `ARGUS_PROOF_*`. **The old names still work** and log a deprecation once, and a peer URL still falls back to the
+  suite-wide `ARGUS_<PEER>_URL`. `COMFYUI_BASE_URL`, `A1111_BASE_URL`, `ARGUS_GPU_*` and `PROOF_PORT` (compose) keep
+  their names.
+- **argus-cortex 0.23 and argus-ci v1.4.0.** The cortex pin is `>=0.23.0,<0.24`. File hashing, the atomic ingest write
+  and the score clamp now use cortex's helpers; `argus_proof.hashing` re-exports `argus_cortex.hashing`.
+- **The README compose snippet mounts the suite settings directory.** A compose file that runs proof now mounts
+  `/etc/argus` read-only and joins gid 8120, matching the other services (argus-cortex#209). The old single-file
+  bind of `~/.config/argus/suite.env` is gone: a non-root image cannot read a file that belongs to another user.
+- **`.env.example` leaves `A1111_BASE_URL`, `PROOF_REMOTE_URL` and `PROOF_REMOTE_API_KEY` commented.** A copied
+  file no longer pins the A1111 backend to localhost, and filling in only the remote key cannot send it to the
+  placeholder host.
+- Wire 1.20's `PoseComparison.close_excess` narrowing is labelled breaking on the wire version line, matching the
+  0.9.0 notes: a reader built against 1.12–1.19 that accepted a negative value now treats a reply outside `[0, 1]`
+  as "not checked".
+
+### Fixed
+
+- `argus-proof gate` refuses an empty run (0 images) whatever the thresholds, and an unsafe-rate ceiling fails on a
+  report with no images instead of reading it as 0% unsafe.
+- The leak check counts training faces with a degenerate embedding in `not_checked` instead of dropping them.
+- Purging a run in the moment it finishes frees its `run_id` at once.
+- A remote run that fails still restores every other image it had replaced when one restore fails, and reports the
+  original error.
+- Saving a HITL review or a refinement no longer blocks the server's other requests.
+- `scripts/check_scorers.py` fails when `ldd` fails, instead of reporting every CUDA library as present.
+- The demo's opsec check catches private IPv6 addresses ending in `::` and Windows home paths in any case of `Users`,
+  and its CSP check refuses sources open to every host, such as `https://*` and `*:443`.
+- Archive: restoring a pending image writes a temp file and `os.replace`s it into place, and an existing file is
+  kept only when it already matches the zip member, so a truncated leftover is repaired.
+- `/run/stream`: the run id is claimed on the event loop after the export reads, and released if the request is
+  cancelled or `run_logs.open` fails before the worker starts.
+- `GET /models` walks the model trees in the threadpool.
+- Report lock files are joined under the reports root with `safe_join`.
+- Archive: rewriting `passing_images.zip` refuses a member over 32 MiB instead of reading it whole, and a
+  rewrite that fails no longer leaves its temp file behind.
+- A packaged workflow template is loaded only by a single safe filename.
+- The CUDA-library check in `scripts/check_scorers.py` (the `-score` image's smoke test) times out a hung `ldd`
+  and fails, instead of waiting forever.
+
 ## [0.10.0] - 2026-12-18
 
 ### Security
@@ -19,8 +85,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container, so a Docker deployment that takes writes must set it.** A `serve` bound to loopback with no token stays
   open; once set, the token is required there too, and `serve --host` off loopback warns when it is unset. Read-only
   mode and the cross-site guard still answer `403` first, so the public demo is unchanged. `/health` gains
-  `api_token_required`. Reads, `GET /run/{run_id}/stream` re-attach included, need no token. Callers must send the token, and argus-studio (`/proof`) and argus-mint (`POST /score`,
-  `POST /run/stream`) don't yet: their writes to a proof that requires it fail until they do. A caller on plain
+  `api_token_required`. Reads, `GET /run/{run_id}/stream` re-attach included, need no token. Callers must send the token.
+  **Prerequisite before setting `ARGUS_PROOF_API_TOKEN` (or deploying this image off loopback): argus-studio 0.7.0 or
+  later** (its server adds the token to `/proof`'s writes, studio#361; older studios get `401`/`503`), **and no
+  argus-mint in the deployment.** No argus-mint release sends proof a token yet (0.4.0 and `dev` send none), so its
+  identity check (`POST /score`) and identity training (`POST /run/stream`) fail against this release off loopback; a
+  deployment where argus-mint writes to proof stays on argus-proof 0.9.x, or keeps this release on loopback with the
+  token unset, until an argus-mint release sends `ARGUS_PROOF_API_TOKEN`. A caller on plain
   `http://` to a host that isn't loopback sends it only when the host is in `ARGUS_PLAIN_HTTP_KEY_HOSTS`.
   `create_app` gains `open_without_token` (default `False`).
 
@@ -172,7 +243,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mount along with every other GPU service's.
 - **Puppet's `/compare` reply is validated with argus-cortex's `pose_wire.PoseSetComparison`**, the contract, not a
   local copy (#217). `PoseComparison.close_excess` is back in `[0, 1]` (wire 1.20), reverting 1.12's widening: puppet
-  clamps it at 0, so a negative value never arrived. **Breaking, for consumers that built against wire 1.12 (proof
+  clamps it at 0 (`max(0, close_share - baseline_close_share)`, validated as a `Unit`) and has done so since it added
+  the field (argus-puppet 3a8020c, before proof 0.6.0), so a negative value never arrived. The 0.6.0 entry that
+  called a negative value "the healthy case" was wrong and now says so: a healthy run reads `0`. **Breaking, for consumers that built against wire 1.12 (proof
   0.6.0 to 0.9.0) and relied on a negative `close_excess`:** from wire 1.20 the field is never negative, and a reply
   outside `[0, 1]` leaves the comparison "not checked". No released proof version received a negative value from
   puppet, so the narrowing changes the contract, not any measured result. A reply outside the contract leaves the
@@ -354,15 +427,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `recommend` routes a pose collapse to **curator** (narrow training poses, or outputs matching their mix) or the
   **grid** (`RecommendConfig.min_pose_diversity`, `argus-proof recommend --min-pose-diversity`; off by default).
 - Wire `PROOF_VERSION` 1.10 (additive: `EvalReport.pose` and its models), then 1.11 (additive: the two pose
-  thresholds and `GateCheck.code`), then 1.12 (additive: `PoseComparison.close_excess` accepts `[-1, 1]`).
+  thresholds and `GateCheck.code`), then 1.12 (additive: `PoseComparison.close_excess` accepts `[-1, 1]`; reverted in 0.9.0, wire 1.20, because puppet
+  never sends a negative value).
 
 ### Fixed
 
 - A non-face subject (a scene, a helmeted or non-human character) no longer scores ArcFace `identity` 0.0 on every
   output: a run that declares its `target_category` leaves `identity` `None` (#106). An `identity` run with face
   references still scores an output with no face 0.0.
-- `PoseComparison.close_excess` is a signed difference: a negative value (outputs closer to training frames less
-  often than the frames are to each other, the healthy case) no longer fails to parse.
+- `PoseComparison.close_excess` accepts a negative value, which no longer fails to parse. *Corrected in 0.9.0:* this
+  entry was wrong. puppet has sent `max(0, close_share - baseline_close_share)` and validated it as a `Unit` since it
+  added the field (argus-puppet 3a8020c, before this release), so a healthy run reads `0`, never a negative value, and
+  this widening covered a value puppet doesn't send. 0.9.0 (wire 1.20) restores `[0, 1]`.
 - Safety fails loud when a detector crashes or the NudeNet check fails (timeout, 5xx, unreadable image): the image
   reads NaN and is rejected by a `safety` hard gate, instead of `None` ("never ran"). A finite reading from another
   detector still wins.
@@ -686,7 +762,8 @@ First release: the MVP evaluation pipeline for trained LoRAs.
   `/run/stream`, report/HITL/refine endpoints, and model and export listings.
 - Container image `ghcr.io/smk762/argus-proof`.
 
-[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-proof/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/smk762/argus-proof/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/smk762/argus-proof/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/smk762/argus-proof/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/smk762/argus-proof/compare/v0.7.1...v0.8.0

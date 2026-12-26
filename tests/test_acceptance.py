@@ -124,6 +124,30 @@ def test_unsafe_rate_uses_safety_metric_not_only_reject_reason() -> None:
     assert result.passed is False
 
 
+@pytest.mark.parametrize(
+    "thresholds",
+    [
+        AcceptanceThresholds(min_pass_rate=0.0),
+        AcceptanceThresholds(min_pass_rate=None, max_unsafe_rate=0.1),
+        AcceptanceThresholds(min_pass_rate=None, min_pass_rate_ci_lower=0.0),
+    ],
+    ids=["zero-pass-rate", "unsafe-only", "zero-ci-lower"],
+)
+def test_an_empty_run_is_never_accepted(thresholds: AcceptanceThresholds) -> None:
+    # build_verdict fails a run with nothing in it; the CI gate accepted one (audit pack-argus-proof-e58587fff0).
+    result = evaluate_acceptance(report(n_passed=0, n_groups=0, pass_rate=0.0), thresholds)
+    assert result.passed is False
+    assert check(result, "empty_run").passed is False
+
+
+def test_unsafe_rate_is_not_measured_without_images() -> None:
+    result = evaluate_acceptance(
+        report(n_passed=9, n_groups=10, pass_rate=0.9), AcceptanceThresholds(max_unsafe_rate=0.1)
+    )
+    unsafe = check(result, "unsafe_rate")
+    assert unsafe.passed is False and unsafe.actual is None and "not measured" in unsafe.detail
+
+
 def test_no_checks_configured_rejects() -> None:
     r = report(n_passed=10, n_groups=10, pass_rate=1.0)
     result = evaluate_acceptance(r, AcceptanceThresholds(min_pass_rate=None))  # all thresholds off

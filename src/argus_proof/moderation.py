@@ -31,11 +31,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, get_args, runtime_checkable
 
 import structlog
+from argus_cortex.numeric import clamp01
 from pydantic import BaseModel, Field
 
 from argus_proof import gpu
 from argus_proof.models import ProofError, ScorerProvenance
-from argus_proof.scoring.scorers._util import clamp01, module_available, percentile, release_models
+from argus_proof.scoring.scorers._util import module_available, percentile, release_models
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

@@ -251,7 +251,8 @@ def test_insightface_pins_nothing_before_it_loads() -> None:
 
 
 def test_insightface_pins_the_recogniser_and_the_detector_it_loaded(tmp_path: Path) -> None:
-    from argus_proof.hashing import sha256_file
+    from argus_cortex.hashing import sha256_file
+
     from argus_proof.models import ModelRef
 
     embedder = _loaded_insightface(tmp_path, {"detection": "det_10g.onnx", "recognition": "w600k_r50.onnx"})
