@@ -226,8 +226,9 @@ export function foreignLoads(html) {
   return hits;
 }
 
-// Sources that let a directive fetch from any host: `*`, a wildcard host, or a bare network scheme.
-const OPEN_SOURCE = /^(?:\*|(?:[a-z][a-z\d+.-]*:\/\/)?\*\..*|(?:https?|wss?|ftp):)$/i;
+// Sources that let a directive fetch from any host: `*` or a wildcard host, with or without a scheme, port or path
+// (`https://*`, `*:443`; audit pack-argus-proof-a5566368ab), or a bare network scheme.
+const OPEN_SOURCE = /^(?:(?:[a-z][a-z\d+.-]*:\/\/)?\*(?:[.:/].*)?|(?:https?|wss?|ftp):)$/i;
 // Every fetch directive, including the element and attribute overrides. `script-src-elem` and `style-src-attr` do not
 // end in "-src", but they replace `script-src` / `style-src` for the elements they cover (audit pack-argus-proof-ecfb4c3a5e).
 const FETCH_DIRECTIVE = /-src(?:-elem|-attr)?$/;

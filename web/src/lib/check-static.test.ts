@@ -365,6 +365,10 @@ describe("check-static", () => {
     ["a connect-src naming another origin", "default-src 'self'; connect-src https://cdn.example; script-src 'sha256-AAAA'"],
     ["an img-src open to https", "default-src 'self'; img-src 'self' https:; script-src 'self' 'sha256-AAAA'"],
     ["a script-src open to a wildcard host", "default-src 'self'; script-src 'sha256-AAAA' https://*.example"],
+    ["a script-src open to every https host", "default-src 'self'; script-src 'sha256-AAAA' https://*"],
+    ["a font-src open to every host on a port", "default-src 'self'; script-src 'sha256-AAAA'; font-src *:443"],
+    ["a frame-src open to every host and port", "default-src 'self'; script-src 'sha256-AAAA'; frame-src http://*:*"],
+    ["a media-src open to every host under a path", "default-src 'self'; script-src 'sha256-AAAA'; media-src https://*/v"],
     ["a font-src open to any host", "default-src 'self'; font-src *; script-src 'sha256-AAAA'"],
     // audit pack-argus-proof-ecfb4c3a5e: -elem/-attr override script-src/style-src but do not end in -src
     ["a script-src-elem of any host", "default-src 'self'; script-src 'sha256-AAAA'; script-src-elem *"],
