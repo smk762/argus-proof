@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-26
+
+### Security
+
+- `minimatch` 11.0.26 in the demo's lockfile (GHSA-3924-r96c-gp9w; a lint-time dependency only).
+
 ### Added
 
 - CI checks the branch rules (argus-ci's `branch-rules.yml`): only this repo's `dev` merges into `main`, and `main` is
   never ahead of `dev`.
 - A nightly 45-minute Bombadil run on `dev`. The run on each pull request is now one minute instead of three.
 - `CODEOWNERS` for the workflows, the agent instructions, `INVARIANTS.md` and the release checks.
+- The hosted demo serves `robots.txt` and `sitemap.xml`; the sitemap lists each page's canonical link.
 
 ### Changed
 
@@ -30,32 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ARGUS_PROOF_*`. **The old names still work** and log a deprecation once, and a peer URL still falls back to the
   suite-wide `ARGUS_<PEER>_URL`. `COMFYUI_BASE_URL`, `A1111_BASE_URL`, `ARGUS_GPU_*` and `PROOF_PORT` (compose) keep
   their names.
-
-### Fixed
-
-- `argus-proof gate` refuses an empty run (0 images) whatever the thresholds, and an unsafe-rate ceiling fails on a
-  report with no images instead of reading it as 0% unsafe.
-- The leak check counts training faces with a degenerate embedding in `not_checked` instead of dropping them.
-- Purging a run in the moment it finishes frees its `run_id` at once.
-- A remote run that fails still restores every other image it had replaced when one restore fails, and reports the
-  original error.
-- Saving a HITL review or a refinement no longer blocks the server's other requests.
-- `scripts/check_scorers.py` fails when `ldd` fails, instead of reporting every CUDA library as present.
-- The demo's opsec check catches private IPv6 addresses ending in `::` and Windows home paths in any case of `Users`,
-  and its CSP check refuses sources open to every host, such as `https://*` and `*:443`.
-
-### Security
-
-- `minimatch` 11.0.26 in the demo's lockfile (GHSA-3924-r96c-gp9w; a lint-time dependency only).
-
-## [0.10.1] - 2026-12-21
-
-### Added
-
-- The hosted demo serves `robots.txt` and `sitemap.xml`; the sitemap lists each page's canonical link.
-
-### Changed
-
 - **argus-cortex 0.23 and argus-ci v1.4.0.** The cortex pin is `>=0.23.0,<0.24`. File hashing, the atomic ingest write
   and the score clamp now use cortex's helpers; `argus_proof.hashing` re-exports `argus_cortex.hashing`.
 - **The README compose snippet mounts the suite settings directory.** A compose file that runs proof now mounts
@@ -70,6 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `argus-proof gate` refuses an empty run (0 images) whatever the thresholds, and an unsafe-rate ceiling fails on a
+  report with no images instead of reading it as 0% unsafe.
+- The leak check counts training faces with a degenerate embedding in `not_checked` instead of dropping them.
+- Purging a run in the moment it finishes frees its `run_id` at once.
+- A remote run that fails still restores every other image it had replaced when one restore fails, and reports the
+  original error.
+- Saving a HITL review or a refinement no longer blocks the server's other requests.
+- `scripts/check_scorers.py` fails when `ldd` fails, instead of reporting every CUDA library as present.
+- The demo's opsec check catches private IPv6 addresses ending in `::` and Windows home paths in any case of `Users`,
+  and its CSP check refuses sources open to every host, such as `https://*` and `*:443`.
 - Archive: restoring a pending image writes a temp file and `os.replace`s it into place, and an existing file is
   kept only when it already matches the zip member, so a truncated leftover is repaired.
 - `/run/stream`: the run id is claimed on the event loop after the export reads, and released if the request is
