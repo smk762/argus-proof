@@ -39,6 +39,13 @@ describe("opsecHits denylist argument", () => {
   });
 });
 
+describe("opsecHits blank terms", () => {
+  it("refuses a blank term rather than spinning on it", () => {
+    // The whitespace term first: it fails on code that doesn't refuse blanks, before "" can hang it.
+    for (const blank of [" ", ""]) expect(() => opsecHits("some text", ["alpha", blank])).toThrow(TypeError);
+  });
+});
+
 describe("opsecHits denylist line numbers", () => {
   // Lowercasing "İ" (U+0130) yields two code units, so indexes into the lowercased whole text drift past the original.
   it("reports the line a hit is on when an earlier character changes length when lowercased", () => {
@@ -67,6 +74,28 @@ describe("opsecHits address ranges", () => {
   });
 });
 
+describe("opsecHits IPv6 forms", () => {
+  const found = (text: string) => opsecHits(text, []).map((h) => h.match);
+
+  it.each([
+    "fe80::",
+    "fe80::/64",
+    "fe80::%eth0",
+    "fe80::1%eth0",
+    "fd00::",
+    "fd12:3456::/32",
+    "fd12:3456:789a::/48",
+    "fd12:3456:789a:1::1",
+  ])("flags %s, whole", (ip) => {
+    expect(found(`via ${ip} dev`)).toEqual([ip]);
+    expect(found(`(${ip})`)).toEqual([ip]);
+  });
+
+  it("leaves text that only starts like one alone", () => {
+    for (const text of ["fd12:34: error", "fdcc::before", "fade::", "2001:db8::"]) expect(found(text)).toEqual([]);
+  });
+});
+
 describe("opsecHits home directories", () => {
   const kinds = (text: string) => opsecHits(text, []).map((h) => h.kind);
 
@@ -76,6 +105,9 @@ describe("opsecHits home directories", () => {
     ["a Windows home with backslashes", "C:\\Users\\alice\\proof"],
     ["a Windows home with forward slashes", "C:/Users/alice/proof"],
     ["a lowercase Windows home", "c:\\users\\alice"],
+    ["an uppercase Windows home", "C:\\USERS\\alice"],
+    ["a mixed-case Windows home with forward slashes", "C:/UserS/alice"],
+    ["a Windows share", "\\\\nas\\USERS\\alice"],
     ["a WSL share", "\\\\wsl$\\Ubuntu\\home\\alice"],
     ["a JSON-escaped Windows home", '{"p":"C:\\\\Users\\\\alice"}'],
     ["a tilde path", "~/proof"],
@@ -84,6 +116,6 @@ describe("opsecHits home directories", () => {
   });
 
   it("leaves a /users/ route alone", () => {
-    expect(kinds("GET /users/42")).toEqual([]);
+    for (const text of ["GET /users/42", "GET /USERS/42"]) expect(kinds(text)).toEqual([]);
   });
 });
