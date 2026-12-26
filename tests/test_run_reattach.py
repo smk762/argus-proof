@@ -212,6 +212,31 @@ def test_a_purge_forgets_the_run_log(tmp_path: Path, backend) -> None:  # noqa: 
     assert client.get("/run/gone/stream").status_code == 404
 
 
+@pytest.mark.parametrize("purge", ["/purge/gone", "/purge"])
+def test_a_purge_before_the_worker_closes_its_log_frees_the_run_id(tmp_path: Path, backend, monkeypatch, purge) -> None:  # noqa: ANN001
+    # The worker releases its claim just before it closes the log. A purge in between left the 'complete' log behind,
+    # so the purged id was refused until the log expired (audit pack-argus-proof-c9f7ccf016).
+    backend.resume.set()
+    app = create_app(
+        open_without_token=True, reports_dir=str(tmp_path / "rep"), runs_dir=str(tmp_path / "runs"), devmode=True
+    )
+    close = RunLog.close
+    purged: list[int] = []
+
+    def purge_then_close(log: RunLog) -> None:
+        if not purged:
+            purged.append(asyncio.run(_request(app, "POST", purge, {"confirm": "purge"}))[0])
+        close(log)
+
+    monkeypatch.setattr(RunLog, "close", purge_then_close)
+    client = TestClient(app)
+    run = {**PAYLOAD, "run_id": "gone"}
+    assert client.post("/run/stream", json=run).status_code == 200
+    assert purged == [200]
+    assert client.get("/run/gone/stream").status_code == 404
+    assert client.post("/run/stream", json=run).status_code == 200  # the id is free again
+
+
 # ---------------------------------------------------------------------------
 # the log itself: bounds and retention
 # ---------------------------------------------------------------------------

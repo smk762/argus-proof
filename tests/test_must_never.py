@@ -499,6 +499,11 @@ def _join_shell_continuations(run: str) -> str:
     return "".join(out)
 
 
+# ``$'...'`` (ANSI-C quoting) is a quote state of its own in the scanners below: unlike in ``'...'``, a backslash
+# escapes, so ``\'`` does not end it (audit pack-argus-proof-0b725df307).
+_ANSI_C_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
 def _paren_body(run: str, start: int) -> tuple[str, int]:
     """The text inside a ``$(`` whose body starts at *start*, and the index just after its closing paren."""
     depth, i, n, quote = 1, start, len(run), ""
@@ -510,6 +515,13 @@ def _paren_body(run: str, start: int) -> tuple[str, int]:
             continue
         if char == "\\" and i + 1 < n:
             i += 2
+            continue
+        if quote == "$'":
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if not quote and run.startswith("$'", i):
+            quote, i = "$'", i + 2
             continue
         if char == "'" and not quote:
             quote, i = "'", i + 1
@@ -540,6 +552,13 @@ def _command_substitutions(run: str) -> list[str]:
             continue
         if char == "\\" and i + 1 < n:
             i += 2
+            continue
+        if quote == "$'":
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if not quote and run.startswith("$'", i):
+            quote, i = "$'", i + 2
             continue
         if char == "'" and not quote:
             quote, i = "'", i + 1
@@ -582,6 +601,15 @@ def _strip_shell_comments(text: str) -> str:
             out.append(text[i + 1])
             i += 2
             continue
+        if quote == "$'":
+            out.append(char)
+            quote = "" if char == "'" else quote
+            i += 1
+            continue
+        if not quote and text.startswith("$'", i):
+            out.append("$'")
+            quote, i = "$'", i + 2
+            continue
         if char == "'" and not quote:
             quote, i = "'", i + 1
             out.append(char)
@@ -623,13 +651,18 @@ def _mask_shell_quotes(text: str) -> tuple[str, dict[str, str]]:
             out.append(text[i : i + 2])
             i += 2
             continue
-        if char not in "'\"":
+        ansi_c = text.startswith("$'", i)
+        if char not in "'\"" and not ansi_c:
             out.append(char)
             i += 1
             continue
-        quote, j = char, i + 1
+        quote, j = ("'", i + 2) if ansi_c else (char, i + 1)
         content: list[str] = []
         while j < n and text[j] != quote:
+            if ansi_c and text[j] == "\\" and j + 1 < n:
+                content.append(_ANSI_C_ESCAPES.get(text[j + 1], "\\" + text[j + 1]))
+                j += 2
+                continue
             if quote == '"' and text[j] == "\\" and j + 1 < n:
                 nxt = text[j + 1]
                 content.append(nxt if nxt in '\\"' else "\\" + nxt)
@@ -773,6 +806,20 @@ def test_a_root_runtime_user_is_caught_however_it_is_spelled() -> None:
         "FROM python:3.11-slim\nARG WHO=proof\nRUN useradd --uid 1000 proof\nUSER ${WHO}\n",
     ):
         assert _final_stage_user_problem(good) is None, good
+
+
+def test_an_escaped_quote_in_ansi_c_quoting_does_not_end_it() -> None:
+    # Read as a plain '...', the \\' closed the quote and the rest of the script was tracked inside out: the # in the
+    # quotes became a comment that swallowed the command after it (audit pack-argus-proof-0b725df307).
+    useradd = ["useradd", "--uid", "1000", "proof"]
+    assert _strip_shell_comments("echo $'it\\'s # not' && x # gone") == "echo $'it\\'s # not' && x "
+    assert _commands("echo $'it\\'s # not' && useradd --uid 1000 proof") == [["echo", "it's # not"], useradd]
+    assert _commands("echo $'it\\'s' # don't\nuseradd --uid 1000 proof") == [["echo", "it's"], useradd]
+    assert useradd in _commands("echo $'it\\'s' $(useradd --uid 1000 proof)")
+    nested = _commands("echo $(printf $'a\\')' && useradd --uid 1000 proof)")
+    assert ["printf", "a')"] in nested and useradd in nested
+    # In plain single quotes a backslash is literal, so the quote does end there.
+    assert _commands("echo 'it\\' && useradd --uid 1000 proof") == [["echo", "it\\"], useradd]
 
 
 def test_commands_splits_multiline_run_scripts() -> None:
