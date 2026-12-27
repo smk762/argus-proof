@@ -1,7 +1,7 @@
-/*! dh-strip v1.2.11 | TypeScript declarations for dh-strip.mjs (vendored alongside it; a .mjs import resolves .d.mts). */
+/*! dh-strip v1.2.14 | TypeScript declarations for dh-strip.mjs (vendored alongside it; a .mjs import resolves .d.mts). */
 
 /** A site id used in data-dh-site: the lab home or one of the demos. */
-export type DhSite = "dragonhound" | "lightbox" | "studio" | "atlas" | "cull" | "realms" | "safelight" | "assay" | "sightline" | "mask" | "quarry" | "proof" | "iris";
+export type DhSite = "dragonhound" | "lightbox" | "studio" | "atlas" | "cull" | "realms" | "safelight" | "assay" | "sightline" | "mask" | "quarry" | "proof" | "iris" | "retina";
 
 /** A label-suffix key used in data-dh-label (1.2.4): "recorded" (the default) or "browser". */
 export type DhLabel = "recorded" | "browser";

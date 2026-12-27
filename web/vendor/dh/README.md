@@ -1,7 +1,7 @@
-# Dragonhound shared design layer (dh-shared v1, currently 1.2.11)
+# Dragonhound shared design layer (dh-shared v1, currently 1.2.14)
 
 The one source of truth for what the Dragonhound Labs sites share: dragonhound.dev (this repo,
-the reference look), Studio, Lightbox, Atlas, Cull, Realms, Safelight, Assay, Sightline, Mask, Quarry, Proof and Iris. Each repo vendors a pinned copy, so there is no
+the reference look), Studio, Lightbox, Atlas, Cull, Realms, Safelight, Assay, Sightline, Mask, Quarry, Proof, vramstoker and Retina. Each repo vendors a pinned copy, so there is no
 runtime dependency and no CSP change. A checksum keeps the copies honest.
 
 | File | What it is |
@@ -121,7 +121,7 @@ One source, two forms: `dh-strip.mjs` exports the links, labels and mark (`strip
 `dh-strip.html` is generated from it by `npm run shared:stamp`, and the build fails if the two drift.
 
 - **Static HTML:** paste `dh-strip.html` as the first element in `<body>` after the skip link, include `dh-strip.css`
-  after the tokens, and say which site this is with **`data-dh-site="studio"`** (or `lightbox`, `atlas`, `cull`, `realms`, `safelight`, `assay`, `sightline`, `mask`, `quarry`, `proof`, `iris`) on `<html>`
+  after the tokens, and say which site this is with **`data-dh-site="studio"`** (or `lightbox`, `atlas`, `cull`, `realms`, `safelight`, `assay`, `sightline`, `mask`, `quarry`, `proof`, `iris`, `retina`) on `<html>`
   or on the `<nav class="dh-strip">`. Don't edit the markup: `dh-strip.css` shows the current link from that
   attribute (no JS needed), and `dh-theme.js` adds `aria-current="page"` to it, also for strips mounted later.
   A hand-set `aria-current` still works.
@@ -137,8 +137,8 @@ One source, two forms: `dh-strip.mjs` exports the links, labels and mark (`strip
   TypeScript picks up the types from `dh-strip.d.mts` next to it (1.2.1; for a `.mjs` import TypeScript looks for `.d.mts`, not `.d.ts`).
 
 It is a `<nav aria-label="Dragonhound Labs demos">` landmark, 30 px tall. Links are same-tab (all `*.dragonhound.dev` hosts are internal: make sure your
-external-link rewriter treats them that way). Below 1112 px (1.2.11; 1072 px in 1.2.10, 1024 px in 1.2.8, 968 px in 1.2.7, 880 px in 1.2.5, 720 px in 1.2.4, 640 px in 1.2.2 and 1.2.3, 560 px before) the "Dragonhound Labs" text and
-the label suffix are visually hidden (still read out). Below 800 px (1.2.11; 768 px in 1.2.10, 720 px in 1.2.8, 664 px in 1.2.7, 600 px in 1.2.5) the twelve links no longer fit, so the link list scrolls
+external-link rewriter treats them that way). Below 1224 px (1.2.14; 1168 px in 1.2.12, 1112 px in 1.2.11, 1072 px in 1.2.10, 1024 px in 1.2.8, 968 px in 1.2.7, 880 px in 1.2.5, 720 px in 1.2.4, 640 px in 1.2.2 and 1.2.3, 560 px before) the "Dragonhound Labs" text and
+the label suffix are visually hidden (still read out). Below 912 px (1.2.14; 856 px in 1.2.12, 800 px in 1.2.11, 768 px in 1.2.10, 720 px in 1.2.8, 664 px in 1.2.7, 600 px in 1.2.5) the thirteen links no longer fit, so the link list scrolls
 sideways on its own (1.2.5) while the mark and "Live demo" stay put; its edges fade while there is more to scroll that way
 (scroll-driven animations; browsers without them clip the list at the edge), and `dh-theme.js` scrolls the current
 site's link into view. Spacing tightens below 420 px, and below 360 px the strip text drops to 12 px. The bar never wraps.
@@ -232,6 +232,32 @@ CI snippet for a target repo (GitHub Actions):
 9. Verify: 390 px and 1440 px in both themes, toggle on one subdomain and reload another (cookie `Domain=.dragonhound.dev`), zero CSP errors, Lighthouse unchanged or better.
 
 ## Changelog
+
+- **1.2.14**
+  - `dh-strip.mjs`: Iris is now vramstoker (https://vramstoker.dragonhound.dev/; argus-iris was renamed). Its site id stays
+    `iris`, so the demo's `data-dh-site="iris"` and the current-site rules need no change.
+  - `dh-strip.css`: the phone layout applies below 1224 px (was 1168 px) and the link list scrolls below 912 px (was
+    856 px). The longer label adds 55 px: the thirteen links need 1204 px, and 901 px without the name and suffix
+    (Chromium, DejaVu Sans).
+  - Comments and the test page follow.
+
+- **1.2.13**
+  - `dh-theme.js`: when `data-dh-site` is removed (from `<html>`, or from a strip with none on `<html>`), the strip
+    link that was marked loses `aria-current="page"`. Before, the script returned early when no site was named and
+    the last link stayed marked for assistive technology, while `dh-strip.css` (which reads the attribute) already
+    showed none. A strip with no site named anywhere now has no `aria-current` link, also one a host page wrote
+    into its own markup: name the site with `data-dh-site`, as the CSS already needs. Found by the Bombadil run
+    (`bombadil/spec.ts`, `stripCurrentLinkIsTheSite`), which now takes the attribute away as one of its moves.
+  - Test page: removing the attribute from a strip and from `<html>`.
+
+- **1.2.12**
+  - `dh-strip.mjs`: Retina (`retina`, https://retina.dragonhound.dev/, argus-retina) joins the strip after Iris.
+    `dh-strip.html`, the current-site rules in `dh-strip.css` and the `DhSite` type follow.
+  - `dh-strip.css`: the phone layout applies below 1168 px (was 1112 px) and the link list scrolls below 856 px (was
+    800 px). Measured in Chromium with DejaVu Sans, as 1.2.11 was: the new link adds 54 px, so thirteen links need
+    1158 px (1104 px for twelve), and 846 px without the name and suffix (792 px for twelve).
+  - `dh-theme.js` and the landing's external-link rule: comments name the new site. The test page has the new link
+    and the new phone width.
 
 - **1.2.11**
   - `dh-strip.mjs`: Iris (`iris`, https://iris.dragonhound.dev/, argus-iris) joins the strip after Proof. `dh-strip.html`,
