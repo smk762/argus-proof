@@ -26,7 +26,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { denylistFromEnv, opsecHits } from "./opsec.mjs";
+import { denylistFromEnv, opsecFindings } from "@dragonhound/argus-cortex/opsec";
 
 const list = (dir) => {
   if (!existsSync(dir)) return [];
@@ -334,7 +334,7 @@ export function blockedStyles(html) {
 export function textProblems(file, text, denylist) {
   const problems = [];
   if (CONTAINER_PATH.test(text)) problems.push(`${file} carries a container path`);
-  for (const hit of opsecHits(text, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+  for (const hit of opsecFindings(text, denylist, { refuseTilde: true, userAtHost: false })) problems.push(`${file}:${hit.line}: ${hit.rule} (${hit.match})`);
   return problems;
 }
 
@@ -433,7 +433,7 @@ export function checkExport(out, denylist) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   let denylist;
   try {
-    denylist = denylistFromEnv();
+    denylist = denylistFromEnv(process.env);
   } catch (error) {
     console.error(`check-static: ${error.message}`);
     process.exit(1);
