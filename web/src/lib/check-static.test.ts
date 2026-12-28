@@ -193,7 +193,7 @@ describe("check-static", () => {
   it.each([
     ["a JS chunk", "_next/static/chunks/page.js", 'const p="/home/someone/proof";'],
     ["an RSC payload", "index.txt", "0:recorded on 192.168.1.20"],
-    ["a stylesheet", "_next/static/css/app.css", "/* by someone@example.com */"],
+    ["a stylesheet", "_next/static/css/app.css", "/* by someone@realmail.net */"],
     ["a JSON file", "data.json", '{"path":"/models/sdxl.safetensors"}'],
   ])("scans %s, not only pages and the tape", (_, name, text) => {
     const { ok, output } = check("", { [name]: text });
@@ -253,7 +253,7 @@ describe("check-static", () => {
     ["an extensionless file", "_redirects", "/old /home/someone/x 301"],
     ["a .csv", "export.csv", "seed,host\n1,192.168.1.20"],
     ["a .ts", "src.ts", 'const p = "/home/someone/proof";'],
-    ["a .htm page", "old.htm", "<p>someone@example.com</p>"],
+    ["a .htm page", "old.htm", "<p>someone@realmail.net</p>"],
   ])("scans %s, whatever its extension", (_, name, text) => {
     const { ok, output } = check("", { [name]: text });
     expect(ok).toBe(false);
@@ -269,7 +269,7 @@ describe("check-static", () => {
     // audit pack-argus-proof-35e9dcc052: one NUL byte took a text file out of the scan.
     const { ok, output } = check("", { [name]: Buffer.from(`<p>\0</p>/home/someone/x`) });
     expect(ok).toBe(false);
-    expect(output).toContain(`${name}:1: home directory path`);
+    expect(output).toContain(`${name}:1: home-path`);
   });
 
   it("passes a NUL byte in a file with nothing private in it", () => {
