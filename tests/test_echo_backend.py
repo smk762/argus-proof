@@ -411,6 +411,35 @@ def test_admin_load_needs_the_token() -> None:
     assert echo.requests == []  # refused before anything was sent
 
 
+def test_admin_load_refuses_plaintext_http_to_non_loopback_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", raising=False)
+    echo = FakeEcho()
+    client = EchoClient(
+        "http://echo.test:8141",
+        admin_token="admin-secret",
+        transport=httpx.MockTransport(echo.handler),
+        resolve=resolve,
+    )
+    with pytest.raises(EchoError, match="ARGUS_PLAIN_HTTP_KEY_HOSTS"):
+        client.load("forge/run 7")
+    assert echo.requests == []
+
+    # Loopback is allowed over plain http.
+    local = EchoClient(
+        "http://127.0.0.1:8141",
+        admin_token="admin-secret",
+        transport=httpx.MockTransport(echo.handler),
+        resolve=resolve,
+    )
+    local.load("forge/run 7")
+    assert echo.selected == "forge/run 7"
+
+    # Explicit allow-list via ARGUS_PLAIN_HTTP_KEY_HOSTS permits plain http.
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "echo.test:8141")
+    client.load(None)
+    assert echo.selected is None
+
+
 def test_a_redirect_is_not_followed() -> None:
     echo = FakeEcho()
     echo.script["/health"] = [httpx.Response(302, headers={"Location": "http://elsewhere.test/health"})]
