@@ -63,6 +63,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run lint
+      # Dead files, exports and dependencies (web/knip.json).
+      - run: npm run knip
       - run: npm run typecheck
       - run: npm test
       # check-static needs the private deny-list: without it the build fails. The exceptions are a fork's or

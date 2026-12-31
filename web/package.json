@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build && node scripts/csp.mjs out && node scripts/crawl-files.mjs out && node scripts/check-static.mjs out",
     "lint": "eslint",
+    "knip": "knip --no-progress",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -23,6 +24,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
+    "knip": "6.58.0",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "4.1.12"
