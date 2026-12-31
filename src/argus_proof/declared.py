@@ -61,8 +61,9 @@ CORS_ORIGINS = _proof(
 )
 TRUSTED_HOSTS = _proof(
     "TRUSTED_HOSTS",
-    "Host names (no port) this server is reached by. A browser page served from proof's own host:port (/docs) may\n"
-    "write only when that host is an IP, localhost, or listed here (DNS-rebinding guard).",
+    "Host names (no port) this server is reached by, comma-separated. A request under any other name is a 403, reads\n"
+    "included (DNS-rebinding guard). An IP, localhost, proof and argus-proof need no entry; a page served from proof\n"
+    "itself (/docs) under proof or argus-proof needs one to write.",
     "PROOF_TRUSTED_HOSTS",
     section=_SERVER,
 )

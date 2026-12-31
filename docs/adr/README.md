@@ -45,5 +45,6 @@ until a person accepts it.
 | [0018](0018-read-puppets-comparison-through-cortex-pose-wire.md) | Read puppet's comparison through argus-cortex's `pose_wire`, not a local copy | proposed | 2026-12-10 |
 | [0019](0019-require-a-service-token-for-write-routes-off-loopback.md) | Require a service token for write routes off loopback | proposed | 2026-12-16 |
 | [0020](0020-score-training-face-leak-by-the-worst-output-against-the-training-set.md) | Score training-face leak against the training set's faces, by the worst output | proposed | 2026-12-17 |
+| [0021](0021-refuse-an-unlisted-host-on-every-request.md) | Refuse an unlisted Host on every request, and trust proof's own service names | proposed | 2026-12-31 |
 
 `0000-template.md` is cortex's template, not a decision; its link to ADR-0001 points at cortex's record.

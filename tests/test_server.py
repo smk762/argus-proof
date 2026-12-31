@@ -1154,3 +1154,24 @@ def test_run_stream_symlink_export_outside_root_400(tmp_path) -> None:  # noqa: 
     resp = client.post("/run/stream", json={"lora": "l", "base_checkpoint": "c", "export": "escape"})
     assert resp.status_code == 400
     assert "invalid export" in resp.json()["detail"]
+
+
+_READS = ("/health", "/exports", "/models", "/scorers", "/reports", "/report/x", "/report/x/image/y", "/openapi.json")
+
+
+def test_a_rebound_host_reads_nothing(tmp_path) -> None:  # noqa: ANN001
+    """A page on a DNS name rebound to proof carries that name as Host: every read is refused, not only writes."""
+    for read_only in (False, True):
+        app = create_app(reports_dir=str(tmp_path), cors=True, read_only=read_only, trusted_hosts=["listed.example"])
+        client = TestClient(app)
+        for host in ("evil.example:8104", "proof.evil.example", ""):
+            for path in _READS:
+                resp = client.get(path, headers={"Host": host, "Origin": "http://localhost:3000"})
+                assert (resp.status_code, resp.json()) == (403, {"detail": "untrusted Host"}), (host, path)
+                # CORS stays outermost, so the studio can read why it was refused.
+                assert resp.headers["access-control-allow-origin"] == "http://localhost:3000"
+        for host in ("127.0.0.1:1", "[::1]:1", "localhost", "proof", "argus-proof:1", "listed.example"):
+            assert client.get("/health", headers={"Host": host}).status_code == 200, host
+        # Reached by its own name, but a page served from it is not trusted to write.
+        same = {"Host": "proof:8104", "Origin": "http://proof:8104"}
+        assert client.post("/run/stream", json={}, headers=same).status_code == 403

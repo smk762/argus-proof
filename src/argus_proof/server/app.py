@@ -74,7 +74,15 @@ except ImportError as exc:  # pragma: no cover
 
 from argus_cortex.fs import PathRefused, safe_join, safe_name
 from argus_cortex.gpu import aregistered
-from argus_cortex.server import WriteGuard, api_token, api_token_required, constant_refuse, cross_site_refuse, env_flag
+from argus_cortex.server import (
+    HostGuard,
+    WriteGuard,
+    api_token,
+    api_token_required,
+    constant_refuse,
+    cross_site_refuse,
+    env_flag,
+)
 from argus_cortex.service import install_health
 from argus_cortex.taxonomy import TargetCategory
 from pydantic import BaseModel, Discriminator, Field, Tag, ValidationInfo, field_validator, model_validator
@@ -321,6 +329,12 @@ RunBody = Annotated[
 ]
 
 
+# The names the suite's own containers reach proof by: its ``argus.peer`` name and its compose service name. No public
+# DNS record can hold a single-label name, so a rebound page can't carry one. Trusted for the Host check only: a page
+# served from one of them still can't write unless ARGUS_PROOF_TRUSTED_HOSTS lists it.
+OWN_HOSTS = ("proof", "argus-proof")
+
+
 def create_app(
     cors: bool = False,
     cors_origins: list[str] | None = None,
@@ -343,6 +357,9 @@ def create_app(
     none (curl, the CLI, a server) or a named / localhost CORS origin passes, and so does a page served from this
     same host when that host is an IP literal, ``localhost`` or in *trusted_hosts* (omitted, ``$ARGUS_PROOF_TRUSTED_HOSTS``).
     Any other origin's write is a 403, ``--cors-any`` included: it opens reads only.
+
+    Every request, reads included and in read-only mode too, is a 403 ``untrusted Host`` unless its ``Host`` is an IP
+    literal, ``localhost``, ``proof``, ``argus-proof`` or in *trusted_hosts* (DNS rebinding, ADR 0021).
 
     ``reports_dir`` / ``runs_dir`` / ``exports_dir`` override where reports,
     generated runs, and curator exports live; omitted they fall back to
@@ -429,6 +446,8 @@ def create_app(
     cors_on = cors or bool(origins) or wildcard
     named = list(dict.fromkeys([*_LOCALHOST_ORIGINS, *(o for o in origins if o != "*")]))
 
+    if trusted_hosts is None:
+        trusted_hosts = [h.strip() for h in (TRUSTED_HOSTS.get() or "").split(",") if h.strip()]
     if not read_only:
         # CORS is not a write boundary: a form POST is CORS-safelisted, so a browser sends it with no preflight and
         # any page the user visits can drive POST /run/stream (GPU time) or a devmode /purge; the same-origin policy
@@ -436,10 +455,10 @@ def create_app(
         # under a bare wildcard: --cors-any opens reads only); a page this host serves is trusted when the host is an
         # IP literal, localhost or a ARGUS_PROOF_TRUSTED_HOSTS name. Registered before CORS, which stays outermost so a
         # refused write still carries its CORS headers.
-        if trusted_hosts is None:
-            trusted_hosts = [h.strip() for h in (TRUSTED_HOSTS.get() or "").split(",") if h.strip()]
         trusted_origins = named if cors_on else []
         app.add_middleware(WriteGuard, refuse=cross_site_refuse(trusted_origins, trusted_hosts))
+    # Read-only mode too: a page on a DNS name rebound to this machine could otherwise read every report and image.
+    app.add_middleware(HostGuard, trusted_hosts=(*trusted_hosts, *OWN_HOSTS))
 
     if cors_on:
         from fastapi.middleware.cors import CORSMiddleware

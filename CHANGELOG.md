@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** every request, `GET` and `/health` included, is refused with `403` `untrusted Host` unless its `Host` is
+  an IP address, `localhost`, `proof`, `argus-proof` or a name in `ARGUS_PROOF_TRUSTED_HOSTS`. A web page that pointed its
+  own domain name at proof (DNS rebinding) could read its reports and their images. **Migration:** if a browser, proxy, probe
+  or another service reaches proof by any other name (a machine name, `host.docker.internal`, a generated container
+  name), add that name to `ARGUS_PROOF_TRUSTED_HOSTS`.
+
 ### Changed
 
 - CI fails on dead files, exports and dependencies in `web/` (`npm run knip`, smk762/argus-ci#245).
