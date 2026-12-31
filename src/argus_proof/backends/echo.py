@@ -296,7 +296,7 @@ class EchoClient:
         accept: str = "application/json",
     ):  # noqa: ANN202 - argus_cortex.net.Reply
         """One API call → its reply (2xx only). Retries a busy or out-of-memory 503; raises :class:`EchoError`."""
-        from argus_cortex.net import UrlRefused, fetch
+        from argus_cortex.net import PLAIN_HTTP_KEY_HOSTS_VAR, UrlRefused, fetch, plaintext_credential_host
 
         headers = {"Accept": accept}
         if content_type:
@@ -307,6 +307,11 @@ class EchoClient:
             if not self.admin_token:
                 raise EchoError(
                     f"{path} needs echo's admin token: set {ENV_ECHO_ADMIN_TOKEN} (or the suite-wide {ENV_SUITE_ECHO_ADMIN_TOKEN})"
+                )
+            if plaintext := plaintext_credential_host(self.base):
+                raise EchoError(
+                    f"{path}: refusing to send echo's admin token to {plaintext} over plain http; "
+                    f"use https, or add the host to {PLAIN_HTTP_KEY_HOSTS_VAR}"
                 )
             headers["Authorization"] = f"Bearer {self.admin_token}"
         for attempt in range(self.retries + 1):

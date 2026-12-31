@@ -15,7 +15,7 @@ from argus_cortex.hashing import sha256_hex
 from argus_proof.backends.echo import EchoClient, weights_fingerprint
 
 HOST, PORT = "echo.test", 8141
-URL = f"http://{HOST}:{PORT}"
+URL = f"https://{HOST}:{PORT}"
 TOKEN = "admin-secret"
 
 
