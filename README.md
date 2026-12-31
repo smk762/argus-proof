@@ -88,7 +88,7 @@ argus-proof schema [--output PATH] [--check]
 ```bash
 argus-proof serve --port 8104 --cors   # peer to lens :8100, curator :8101, quarry :8102, forge :8103
 argus-proof serve --cors-origin https://studio.example   # + a named origin (or ARGUS_PROOF_CORS_ORIGINS, comma-separated)
-ARGUS_PROOF_TRUSTED_HOSTS=proof.lan argus-proof serve   # a page served from http://proof.lan:8104 may write too
+ARGUS_PROOF_TRUSTED_HOSTS=proof.lan argus-proof serve   # answer to http://proof.lan:8104 too
 argus-proof serve --read-only          # replay/demo mode: serve stored reports, 403 live eval + writes
 curl -s localhost:8104/health          # {"status":"ok","service":"argus-proof",...,"capabilities":["report_manifest","run_reattach","score"],"read_only":false,...,"devmode":false,"api_token_required":false}
 ```
@@ -104,8 +104,15 @@ when it is unset. Read-only mode and the cross-site guard answer first, with a `
 suite-wide `ARGUS_PROOF_API_TOKEN`; argus-studio and argus-mint don't yet (argus-mint sends proof no token), so their
 writes to a proof that requires one get a `401` or `503` until they do. A caller on plain `http://` to a host that
 isn't loopback (a compose service name such as `proof`) sends the token only when that host is in
-`ARGUS_PLAIN_HTTP_KEY_HOSTS` (argus-cortex `peers.peer_auth_headers`). CORS and `ARGUS_PROOF_TRUSTED_HOSTS` only decide which browser pages may call
+`ARGUS_PLAIN_HTTP_KEY_HOSTS` (argus-cortex `peers.peer_auth_headers`). CORS only decides which browser pages may call
 proof: a bare `--cors` allows the localhost studio origin, never every origin, and `--cors-any` opens reads only.
+
+**Host names.** Every request, reads and `/health` included, is a `403` `untrusted Host` unless its `Host` is an IP
+address, `localhost`, `proof`, `argus-proof` or listed in `ARGUS_PROOF_TRUSTED_HOSTS` (comma-separated names, no port),
+in read-only mode too. Otherwise a web page could point its own domain name at proof (DNS rebinding) and read its
+reports ([ADR 0021](docs/adr/0021-refuse-an-unlisted-host-on-every-request.md)). List every other name callers use: a
+machine name, a reverse proxy's public name, `host.docker.internal`, a generated container name. A page proof serves
+itself (`/docs`) under a name may write only when that name is listed.
 
 Routes (the backend of the argus-studio `/proof` view):
 
