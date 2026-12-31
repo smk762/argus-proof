@@ -171,6 +171,16 @@ def test_a_degenerate_output_embedding_is_reported_not_read_as_no_face(tmp_path:
     assert report.faces == 1 and "leak: 1 output face(s) had a degenerate embedding" in report.not_checked
 
 
+def test_only_degenerate_output_faces_are_not_called_no_face(tmp_path: Path) -> None:
+    export, paths = _export(tmp_path, TRAINING)
+    vectors = {**TRAINING, "out-bad": [0.0] * 6}
+    report = LeakScorer(FakeEmbedder(vectors)).score(_outputs(tmp_path, ["out-bad"]), training=paths, export_dir=export)
+    assert report.faces == 0 and report.max_similarity is None and report.median_similarity is None
+    assert "leak: 1 output face(s) had a degenerate embedding" in report.not_checked
+    assert "leak: no usable face in the outputs" in report.not_checked
+    assert "leak: no face found in the outputs" not in report.not_checked
+
+
 def test_a_degenerate_training_embedding_is_reported_not_read_as_no_face(tmp_path: Path) -> None:
     # Dropped in silence, it left training_faces short with no trace (audit pack-argus-proof-8a811ec6b2).
     vectors = {"ana-1": ANA, "bad-nan": [math.nan] * 6, "bad-zero": [0.0] * 6, "scenery": None}
