@@ -256,7 +256,9 @@ class LeakScorer:
         report.faces = len(matches)
         report.matches = matches
         if not matches:
-            report.not_checked.append("leak: no face found in the outputs")
+            report.not_checked.append(
+                "leak: no usable face in the outputs" if degenerate else "leak: no face found in the outputs"
+            )
             return report
         report.max_similarity = matches[0].similarity
         report.median_similarity = statistics.median(m.similarity for m in matches)
