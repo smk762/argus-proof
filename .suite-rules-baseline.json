@@ -43,12 +43,6 @@
  ],
  "entries": [
   {
-   "rule": "credential-plain-http",
-   "path": "src/argus_proof/backends/echo.py",
-   "text": "headers[\"Authorization\"] = f\"Bearer {self.admin_token}\"",
-   "count": 1
-  },
-  {
    "rule": "entrypoints-on-top",
    "path": "src/argus_proof/cli.py",
    "text": "\"\"\"argus-proof CLI \u2014 ``inspect``, ``run``, ``score``, ``report``, ``serve`` and friends.",
