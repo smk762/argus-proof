@@ -110,11 +110,14 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 # 1.21: additive — EvalReport.leak (LeakReport, with LeakMatch and LeakCluster): the training-face leak check, each
 #      output face's nearest training identity by ArcFace cosine (#122). AcceptanceThresholds.max_leak gates its
 #      worst output (off by default; run-level code face_leak), and RunScorerName gains "leak".
+# 1.22: additive — PoseReport.unmeasurable, .collapsed, and .copying carry proof's own pose assessment (the
+#      measurability rules, the default 0.75 cluster-share collapse cut-off, and the pose-copying excess test) so
+#      downstream UIs read the server's verdict instead of duplicating acceptance.py.
 # Since 1.7, GateConfig rejects ``weights`` / ``hard_gates`` keys that aren't a
 # MetricScores field. Such a key never matched a score, so its weight or gate
 # silently never applied; a payload that used one now fails validation instead.
 # Treated as a bug fix, not a wire break, so no major bump.
-PROOF_VERSION = "1.21"
+PROOF_VERSION = "1.22"
 
 # Majors of the proof contract this build understands. Refuse anything else up
 # front rather than deserialize it into the wrong shape.
@@ -767,6 +770,15 @@ class PoseProvenance(BaseModel):
     not_checked: list[str] = Field(default_factory=list)
 
 
+# When a pose block measures enough of the run to be read (argus-puppet docs/metrics.md, "Suggested gate").
+POSE_MIN_USABLE = 10
+POSE_MIN_USABLE_SHARE = 0.5
+POSE_MIN_COMPARABLE_SHARE = 0.8
+# Pose-copying evidence: outputs closer to training frames than the frames are to each other, on enough poses.
+POSE_COPYING_MIN_EXCESS = 0.1
+POSE_COPYING_MIN_ELIGIBLE = 20
+
+
 class PoseReport(BaseModel):
     """Run-level pose diversity of the outputs (argus-puppet ``POST /stats`` on each
     image's primary person), and, when the training export is readable here, the
@@ -777,6 +789,8 @@ class PoseReport(BaseModel):
     A number puppet could not measure is ``None``, never ``0.0``.
     ``largest_cluster_medoids`` names the image(s) at the centre of the largest pose
     cluster(s), so a collapse says which pose the outputs collapsed onto.
+    ``unmeasurable``, ``collapsed`` and ``copying`` carry proof's own default pose
+    assessment (matching :mod:`argus_proof.acceptance`) so UIs do not duplicate it.
     """
 
     model_config = RESPONSE_ONLY
@@ -795,6 +809,52 @@ class PoseReport(BaseModel):
     coverage: PoseCoverage | None = None
     comparison: PoseComparison | None = None
     provenance: PoseProvenance = Field(default_factory=PoseProvenance)
+    unmeasurable: str | None = None
+    collapsed: bool | None = None
+    copying: bool | None = None
+
+    def refresh_assessment(self) -> PoseReport:
+        """Compute ``unmeasurable``, ``collapsed`` and ``copying`` from this report's fields."""
+        why = _pose_unmeasurable_reason(self)
+        self.unmeasurable = why
+        if why is not None:
+            self.collapsed = None
+            self.copying = None
+            return self
+        self.collapsed = (
+            self.largest_cluster_share is not None and self.largest_cluster_share >= DEFAULT_MAX_POSE_CLUSTER_SHARE
+        )
+        cmp = self.comparison
+        if (
+            cmp is not None
+            and cmp.close_excess is not None
+            and cmp.close_eligible >= POSE_COPYING_MIN_ELIGIBLE
+            and cmp.baseline_eligible >= POSE_COPYING_MIN_ELIGIBLE
+        ):
+            self.copying = cmp.close_excess >= POSE_COPYING_MIN_EXCESS
+        else:
+            self.copying = None
+        return self
+
+    @model_validator(mode="after")
+    def _populate_assessment(self) -> PoseReport:
+        return self.refresh_assessment()
+
+
+def _pose_unmeasurable_reason(pose: PoseReport) -> str | None:
+    if pose.usable is None:
+        why = pose.provenance.not_checked[0] if pose.provenance.not_checked else "puppet returned no set stats"
+        return f"pose not measured: {why}"
+    if pose.usable < POSE_MIN_USABLE:
+        return f"{pose.usable} usable pose(s), need at least {POSE_MIN_USABLE}"
+    if pose.count == 0 or pose.usable / pose.count < POSE_MIN_USABLE_SHARE:
+        return f"{pose.usable}/{pose.count} images have a usable pose, need at least {POSE_MIN_USABLE_SHARE:.0%}"
+    if pose.comparable_share is None or pose.comparable_share < POSE_MIN_COMPARABLE_SHARE:
+        share = "unknown" if pose.comparable_share is None else f"{pose.comparable_share:.2f}"
+        return f"comparable pose share {share}, need at least {POSE_MIN_COMPARABLE_SHARE:.2f}"
+    if pose.diversity is None or pose.largest_cluster_share is None:
+        return "pose diversity not measured"
+    return None
 
 
 # ---------------------------------------------------------------------------

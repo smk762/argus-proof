@@ -451,7 +451,7 @@
           "default": null
         },
         "proof_version": {
-          "default": "1.21",
+          "default": "1.22",
           "title": "Proof Version",
           "type": "string"
         },
@@ -1934,7 +1934,7 @@
       "type": "object"
     },
     "PoseReport": {
-      "description": "Run-level pose diversity of the outputs (argus-puppet ``POST /stats`` on each\nimage's primary person), and, when the training export is readable here, the\ncomparison with the training frames' poses.\n\n``count`` is every output image of the run; ``posed`` those puppet returned a\npose for (``partial`` when fewer); ``usable`` those with a usable primary pose.\nA number puppet could not measure is ``None``, never ``0.0``.\n``largest_cluster_medoids`` names the image(s) at the centre of the largest pose\ncluster(s), so a collapse says which pose the outputs collapsed onto.",
+      "description": "Run-level pose diversity of the outputs (argus-puppet ``POST /stats`` on each\nimage's primary person), and, when the training export is readable here, the\ncomparison with the training frames' poses.\n\n``count`` is every output image of the run; ``posed`` those puppet returned a\npose for (``partial`` when fewer); ``usable`` those with a usable primary pose.\nA number puppet could not measure is ``None``, never ``0.0``.\n``largest_cluster_medoids`` names the image(s) at the centre of the largest pose\ncluster(s), so a collapse says which pose the outputs collapsed onto.\n``unmeasurable``, ``collapsed`` and ``copying`` carry proof's own default pose\nassessment (matching :mod:`argus_proof.acceptance`) so UIs do not duplicate it.",
       "properties": {
         "cluster_count": {
           "anyOf": [
@@ -1948,6 +1948,18 @@
           ],
           "default": null,
           "title": "Cluster Count"
+        },
+        "collapsed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collapsed"
         },
         "comparable_share": {
           "anyOf": [
@@ -1973,6 +1985,18 @@
             }
           ],
           "default": null
+        },
+        "copying": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Copying"
         },
         "count": {
           "minimum": 0,
@@ -2058,6 +2082,18 @@
         "provenance": {
           "$ref": "#/$defs/PoseProvenance"
         },
+        "unmeasurable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unmeasurable"
+        },
         "usable": {
           "anyOf": [
             {
@@ -2086,7 +2122,10 @@
         "largest_cluster_medoids",
         "coverage",
         "comparison",
-        "provenance"
+        "provenance",
+        "unmeasurable",
+        "collapsed",
+        "copying"
       ],
       "title": "PoseReport",
       "type": "object"
@@ -2230,7 +2269,7 @@
           "type": "object"
         },
         "proof_version": {
-          "default": "1.21",
+          "default": "1.22",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2485,7 +2524,7 @@
           "title": "Proof Release"
         },
         "proof_version": {
-          "default": "1.21",
+          "default": "1.22",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2857,7 +2896,7 @@
           "type": "integer"
         },
         "proof_version": {
-          "default": "1.21",
+          "default": "1.22",
           "title": "Proof Version",
           "type": "string"
         },
@@ -3273,7 +3312,7 @@
           "title": "Proof Release"
         },
         "proof_version": {
-          "default": "1.21",
+          "default": "1.22",
           "title": "Proof Version",
           "type": "string"
         },

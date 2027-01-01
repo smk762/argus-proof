@@ -319,3 +319,23 @@ def test_pose_copying_needs_enough_evidence(cmp: PoseComparison) -> None:
 def test_pose_copying_is_not_reported_with_the_gate_off() -> None:
     result = gated(pose(comparison=comparison()), min_pass_rate_ci_lower=0.0)
     assert not any(c.name == "pose_copying" for c in result.checks)
+
+
+def test_pose_report_carries_computed_unmeasurable_collapsed_and_copying() -> None:
+    from argus_proof.acceptance import pose_unmeasurable
+
+    unmeas = pose(usable=9)
+    assert unmeas.unmeasurable == pose_unmeasurable(unmeas) and unmeas.unmeasurable is not None
+    assert unmeas.collapsed is None and unmeas.copying is None
+
+    clean = pose(largest=0.74, comparison=comparison(excess=0.09))
+    assert (clean.unmeasurable, clean.collapsed, clean.copying) == (None, False, False)
+
+    collapsed = pose(largest=0.75, comparison=comparison(excess=0.25))
+    assert (collapsed.unmeasurable, collapsed.collapsed, collapsed.copying) == (None, True, True)
+
+    too_few = pose(largest=0.3, comparison=comparison(eligible=19))
+    assert (too_few.unmeasurable, too_few.collapsed, too_few.copying) == (None, False, None)
+
+    no_cmp = pose(largest=0.3, comparison=None)
+    assert (no_cmp.unmeasurable, no_cmp.collapsed, no_cmp.copying) == (None, False, None)
