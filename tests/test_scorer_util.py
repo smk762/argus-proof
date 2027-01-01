@@ -115,3 +115,26 @@ def test_orchestrator_rejects_nan_score() -> None:
     # A NaN reaching the orchestrator (not pre-clamped to 1.0) is refused loudly.
     with pytest.raises(ValueError, match=r"normalised to \[0, 1\]"):
         score_run(manifest(), [_img()], scorers=[_Fake("aesthetic", float("nan"))])
+
+
+# --------------------------------------------------------------------------
+# scorer_url
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad_url", ["", "   ", "localhost:8080", "htp://localhost:8080", "http://"])
+def test_scorer_url_rejects_malformed_explicit_base_url(bad_url: str) -> None:
+    from argus_cortex.peers import PeerRefused
+
+    from argus_proof.scoring.scorers._util import scorer_url
+    from argus_proof.scoring.scorers.pose import PUPPET_PEER, PUPPET_URL
+
+    with pytest.raises(PeerRefused):
+        scorer_url(bad_url, PUPPET_PEER, PUPPET_URL)
+
+
+def test_scorer_url_accepts_valid_explicit_base_url() -> None:
+    from argus_proof.scoring.scorers._util import scorer_url
+    from argus_proof.scoring.scorers.pose import PUPPET_PEER, PUPPET_URL
+
+    assert scorer_url("  https://localhost:8080/api  ", PUPPET_PEER, PUPPET_URL) == "https://localhost:8080/api"
