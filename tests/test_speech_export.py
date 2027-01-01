@@ -195,3 +195,10 @@ def test_every_overlap_is_named_at_once(tmp_path: Path) -> None:
     assert "r1 (a9.wav): speaker 'ana' is in training; speaker cluster 'spk_1' is in training" in message
     assert "r2 (b9.wav): speaker 'bruno'" in message
     assert "ok.wav" not in message
+
+
+def test_a_transcript_holding_a_unicode_line_separator_is_one_row(tmp_path: Path) -> None:
+    row = _row("a.wav", split="train", speaker="s1", transcript="one\u2028two\x85three")
+    root = _export(tmp_path / "export", [row])
+    (root / SPEECH_MANIFEST_NAME).write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert [r.transcript for r in read_speech_export(root).rows] == [row["transcript"]]

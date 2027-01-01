@@ -23,6 +23,7 @@ from pathlib import Path
 from random import Random
 
 import structlog
+from argus_cortex import jsonl_rows
 
 from argus_proof.models import (
     GridConfig,
@@ -101,18 +102,8 @@ def _load_lens_entries(path: Path) -> list[dict]:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return []  # unreadable or non-UTF-8 file in the export -> skip, don't crash
-    entries: list[dict] = []
     if path.suffix == ".jsonl":
-        for line in text.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except (ValueError, RecursionError):  # RecursionError: pathologically nested JSON
-                continue  # skip a malformed line, keep the rest of the file's captions
-            if isinstance(obj, dict):
-                entries.append(obj)
+        entries = jsonl_rows(text)  # a malformed line is skipped, the rest of the file's captions are kept
     else:
         try:
             data = json.loads(text)
@@ -160,18 +151,11 @@ def _prompts_from_manifest_rows(export_dir: Path) -> list[str]:
         return []
     prompts: list[str] = []
     try:
-        lines = manifest.read_text(encoding="utf-8").splitlines()
+        rows = jsonl_rows(manifest.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         return []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except (ValueError, RecursionError):
-            continue
-        abs_path = row.get("abs_path") if isinstance(row, dict) else None
+    for row in rows:
+        abs_path = row.get("abs_path")
         if not isinstance(abs_path, str) or not abs_path:
             continue
         try:
@@ -339,8 +323,3 @@ def build_grid(config: GridConfig, base_prompts: list[str]) -> GridPlan:
     estimate = _estimate(config, n_runs=len(specs), n_prompts=len(items))
     logger.info("grid.built", n_runs=estimate.n_runs, n_images=estimate.n_images, est_gpu_hours=estimate.est_gpu_hours)
     return GridPlan(run_id_prefix=config.run_id_prefix, estimate=estimate, specs=specs)
-
-
-def plan_from_export(export_dir: Path, config: GridConfig) -> GridPlan:
-    """Read *export_dir*'s captions and expand *config* into a :class:`GridPlan`."""
-    return build_grid(config, read_export_prompts(export_dir))

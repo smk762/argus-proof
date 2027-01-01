@@ -34,14 +34,13 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import structlog
-from argus_cortex.peers import peer_url
 from argus_cortex.pose_wire import Coverage, DistanceQuantiles, PoseSetComparison
-from argus_cortex.settings import Setting
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from argus_proof.declared import (
     PUPPET_TIMEOUT,
     PUPPET_URL,
+    timeout_seconds,
 )
 from argus_proof.models import (
     PoseClosePair,
@@ -54,6 +53,7 @@ from argus_proof.models import (
 )
 from argus_proof.scoring.scorers._util import evenly as _evenly
 from argus_proof.scoring.scorers._util import export_label as _frame_label
+from argus_proof.scoring.scorers._util import scorer_url
 
 if TYPE_CHECKING:
     from argus_proof.models import GeneratedImage
@@ -227,14 +227,6 @@ def _first_error(exc: ValidationError) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _float_env(setting: Setting, default: float) -> float:
-    try:
-        value = float(setting.get() or "")
-    except ValueError:
-        return default
-    return value if math.isfinite(value) and value > 0 else default
-
-
 def puppet_origin(url: str) -> tuple[str, str]:
     """``(base, host:port)`` of a configured puppet URL; :class:`ValueError` for anything but a plain http(s) origin
     (optionally with a path prefix): no credentials, query or fragment."""
@@ -395,9 +387,7 @@ class PoseScorer:
     def _url(self) -> str:
         """The service's URL (``ARGUS_PROOF_PUPPET_URL``, else the suite-wide ``ARGUS_PUPPET_URL``), or ``""`` when none
         is configured. One that is set but not an absolute http(s) URL raises ``PeerRefused``."""
-        if self._base_url is not None:
-            return self._base_url.strip()
-        return peer_url(PUPPET_PEER, ENV_PUPPET_URL, *PUPPET_URL.aliases) or ""
+        return scorer_url(self._base_url, PUPPET_PEER, PUPPET_URL)
 
     def is_available(self) -> bool:
         if self._client is not None:
@@ -417,7 +407,7 @@ class PoseScorer:
             if priority is not None:
                 self._client.priority = priority
             return self._client
-        timeout = self._timeout or _float_env(PUPPET_TIMEOUT, DEFAULT_PUPPET_TIMEOUT)
+        timeout = self._timeout or timeout_seconds(PUPPET_TIMEOUT, DEFAULT_PUPPET_TIMEOUT)
         return PuppetClient(self._url(), timeout=timeout, priority=priority)
 
     def provenance(self) -> ScorerProvenance:

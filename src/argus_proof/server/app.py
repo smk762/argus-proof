@@ -135,25 +135,10 @@ MAX_SCORE_BYTES = 32 * 1024 * 1024
 # Where the run trigger reads curator exports from (compose mounts /data/out here).
 ENV_EXPORTS_DIR = EXPORTS_DIR.name
 
-# Replay/demo mode (issue #45): serve stored reports but refuse every mutating
-# request — live GPU eval above all — so the GPU-less public demo host can't
-# kick off compute. Truthy values: 1/true/yes/on.
-ENV_READ_ONLY = READ_ONLY.name
-
-# Dev mode (issue #59): registers the /purge routes that delete runs. Off by
-# default — reports are the evaluation record. Compose sets it from DEVMODE.
-ENV_DEVMODE = DEVMODE.name
-
 # The service token every route that isn't a read needs (cortex ADR-0012, docs/adr/0019): ARGUS_PROOF_API_TOKEN, so
 # one suite-file line can reach proof and its callers. argus-studio and argus-mint don't send it yet.
 API_TOKEN_ENV = API_TOKEN.name
 
-# CORS origins to allow besides the localhost studio frontend, comma-separated (lens, curator and forge spell theirs
-# <PEER>_CORS_ORIGINS too).
-ENV_CORS_ORIGINS = CORS_ORIGINS.name
-# DNS names this server is reached by whose same-host browser writes are trusted, comma-separated (curator's
-# CURATOR_TRUSTED_HOSTS). An IP literal or localhost needs no entry.
-ENV_TRUSTED_HOSTS = TRUSTED_HOSTS.name
 # Browser origins a bare --cors allows: the argus-studio dev frontend.
 _LOCALHOST_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
@@ -611,7 +596,7 @@ def create_app(
             if not child.is_dir() or not manifest.is_file() or not _is_safe_id(child.name):
                 continue
             try:
-                n_rows = sum(1 for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip())
+                n_rows = sum(1 for line in manifest.read_text(encoding="utf-8").split("\n") if line.strip())
             except (OSError, UnicodeDecodeError):
                 continue
             exports.append(

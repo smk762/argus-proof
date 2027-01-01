@@ -16,7 +16,7 @@ deprecation warning. Each value comes from the process environment, else the Arg
 from __future__ import annotations
 
 from argus_cortex.peers import peer_token_env
-from argus_cortex.settings import Setting, service_env
+from argus_cortex.settings import Setting, get_float, service_env
 
 _SERVER = "Server"
 _BACKEND = "Generation backend"
@@ -32,6 +32,12 @@ _SPEECH = "Speech (argus-echo)"
 
 def _proof(name: str, help: str, *aliases: str, **kw) -> Setting:  # noqa: A002, ANN003 - Setting's own field names
     return Setting(service_env("proof", name), help, aliases=aliases, **kw)
+
+
+def timeout_seconds(setting: Setting, default: float) -> float:
+    """*setting* as a timeout in seconds; *default* when it is unset, or not a finite number above zero."""
+    value = get_float(setting, default)
+    return value if value > 0 else default
 
 
 # ── Server ───────────────────────────────────────────────────────────

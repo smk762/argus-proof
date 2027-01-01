@@ -1183,3 +1183,9 @@ def test_a_rebound_host_reads_nothing(tmp_path) -> None:  # noqa: ANN001
         assert "cross-site" in refused.json()["detail"]
         # Without the Origin the same request is not refused by the guard, so the 403 above was the origin rule's.
         assert writable.post("/run/stream", json={}, headers={"Host": "proof:8104"}).status_code != 403
+
+
+def test_list_exports_counts_a_row_holding_a_unicode_line_separator_once(suite_client, suite_dirs) -> None:  # noqa: ANN001
+    manifest = suite_dirs["exports"] / "rufina" / "manifest.jsonl"
+    manifest.write_text('{"caption": "one\u2028two"}\n', encoding="utf-8")
+    assert [e["n_rows"] for e in suite_client.get("/exports").json()["exports"]] == [1]

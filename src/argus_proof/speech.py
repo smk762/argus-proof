@@ -90,7 +90,8 @@ def read_speech_export(root: Path) -> SpeechExport:
         raise SpeechExportError(f"{root.name!r} is not a curator speech export (no {SPEECH_MANIFEST_NAME})")
     rows: list[SpeechExportRow] = []
     clips: list[Path] = []
-    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    # Not splitlines(): it also splits on U+2028, which a transcript may hold, and cuts that row in two.
+    for n, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
         if not line.strip():
             continue
         try:

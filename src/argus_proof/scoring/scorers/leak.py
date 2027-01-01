@@ -33,9 +33,9 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from argus_proof.models import LeakCluster, LeakMatch, LeakReport, ScorerProvenance
-from argus_proof.scoring.scorers._util import evenly, export_label, module_available, weight_pins
-from argus_proof.scoring.scorers.identity import Embedder, InsightFaceEmbedder, _ref_key
+from argus_proof.models import LeakCluster, LeakMatch, LeakReport
+from argus_proof.scoring.scorers._util import evenly, export_label, module_available
+from argus_proof.scoring.scorers.identity import Embedder, EmbedderScorer, _ref_key
 
 if TYPE_CHECKING:
     import numpy as np
@@ -94,7 +94,7 @@ def cluster_identities(vectors: np.ndarray, threshold: float) -> list[int]:
     return labels
 
 
-class LeakScorer:
+class LeakScorer(EmbedderScorer):
     """Run-level training-face leak (see the module docstring) → :class:`~argus_proof.models.LeakReport`.
 
     *embedder* defaults to InsightFace ``buffalo_l``, the stack identity scoring uses, so it runs inside the
@@ -116,30 +116,8 @@ class LeakScorer:
         self.cluster_threshold = cluster_threshold
         self.max_training_images = max_training_images
 
-    @property
-    def embedder(self) -> Embedder:
-        if self._embedder is None:
-            self._embedder = InsightFaceEmbedder()
-        return self._embedder
-
-    def unload(self) -> None:
-        """Drop the embedder's model (see :func:`~argus_proof.scoring.scorers._util.release_models`)."""
-        unload = getattr(self._embedder, "unload", None)
-        if callable(unload):
-            unload()
-
     def is_available(self) -> bool:
         return module_available("numpy") and self.embedder.is_available()
-
-    def provenance(self) -> ScorerProvenance:
-        model_file, extra_files = weight_pins(self.embedder)
-        return ScorerProvenance(
-            name=self.name,
-            metric=self.metric,
-            model=self.embedder.name,
-            model_file=model_file,
-            extra_files=extra_files,
-        )
 
     def _training_vector(self, path: Path) -> tuple[bool, np.ndarray | None]:
         """Whether *path* has a face, and its unit vector (``None`` for a face whose embedding is degenerate)."""

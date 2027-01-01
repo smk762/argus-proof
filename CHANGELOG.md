@@ -17,8 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **argus-cortex 0.29.** The pin is `>=0.29.0,<0.30`.
+- `failed_at`, and a speech manifest's `created_at`, are stamped to the second, not the microsecond.
 - CI fails on dead files, exports and dependencies in `web/` (`npm run knip`, smk762/argus-ci#245).
 - The demo's opsec check takes its rules from [argus-cortex's npm package](https://www.npmjs.com/package/@dragonhound/argus-cortex) instead of a copy here (smk762/argus-ci#245). Reserved example addresses such as `you@example.org` now pass.
+
+### Removed
+
+- **Breaking (library API):** `grid.plan_from_export` (use `build_grid(config, read_export_prompts(export_dir))`),
+  `models.proof_major` (use `argus_cortex.schema_major`), `archive.ARCHIVE_VERSION`, which no archive ever recorded, and
+  the `ENV_*` constants nothing read in `evaluate`, `reports`, `backends.echo` and `server.app` (use the setting's
+  `.name` in `argus_proof.declared`).
+
+### Fixed
+
+- A caption or transcript holding U+2028, U+2029 or U+0085 no longer splits its JSON Lines row. The row was dropped from
+  a grid's prompts and from the held-out check's training images, counted twice by `GET /exports`, and made a speech
+  export unreadable.
+- ImageReward's checkpoint is pinned by SHA256 in the scorer provenance, like every other scorer's weights.
+- A stored report is fsynced before it replaces the old one, so a power cut can't leave it empty.
 
 ## [0.11.0] - 2026-12-26
 
