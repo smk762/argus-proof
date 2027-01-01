@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from argus_proof.grid import GridError, build_grid, plan_from_export, read_export_prompts
+from argus_proof.grid import GridError, build_grid, read_export_prompts
 from argus_proof.models import GridConfig, SamplingParams
 
 
@@ -216,11 +216,24 @@ def test_estimate_gpu_hours() -> None:
     assert plan.estimate.est_gpu_hours == pytest.approx(40.0 / 3600.0)
 
 
-def test_plan_from_export_end_to_end(tmp_path: Path) -> None:
-    write_captions_json(tmp_path, [{"name": "a.png", "caption_variants": {"zeroshot": "a photo of sks person"}}])
-    plan = plan_from_export(tmp_path, make_config())
-    assert plan.estimate.n_runs == 4  # 2 checkpoints x 2 weights x 1 prompt
-    assert all(s.prompt == "a photo of sks person" for s in plan.specs)
+# str.splitlines breaks a line at each of these, and a JSON string may hold them unescaped.
+UNICODE_BREAKS = "one\u2028two\u2029three\x85four"
+
+
+def test_a_caption_holding_a_unicode_line_separator_is_kept(tmp_path: Path) -> None:
+    row = json.dumps({"final_caption": UNICODE_BREAKS}, ensure_ascii=False)
+    (tmp_path / "captions.jsonl").write_text(row + "\n", encoding="utf-8")
+    assert read_export_prompts(tmp_path) == [UNICODE_BREAKS]
+
+
+def test_a_manifest_row_holding_a_unicode_line_separator_is_kept(tmp_path: Path) -> None:
+    data, export = tmp_path / "data", tmp_path / "export"
+    data.mkdir()
+    export.mkdir()
+    (data / "a.txt").write_text("the caption", encoding="utf-8")
+    row = json.dumps({"abs_path": str(data / "a.png"), "note": UNICODE_BREAKS}, ensure_ascii=False)
+    (export / "manifest.jsonl").write_text(row + "\n", encoding="utf-8")
+    assert read_export_prompts(export) == ["the caption"]
 
 
 def test_per_image_caption_sidecars_are_all_read(tmp_path: Path) -> None:

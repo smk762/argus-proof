@@ -298,3 +298,21 @@ def test_unknown_run_ids_create_no_lock_files(tmp_path) -> None:
     with pytest.raises(FileNotFoundError):
         store.review("never-stored", HitlRequest())
     assert not list(tmp_path.glob(".*.lock"))
+
+
+def test_a_failed_save_keeps_the_stored_report_and_leaves_no_temp_file(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    import os
+
+    store = ReportStore(tmp_path)
+    path = store.save(_report())
+    before = path.read_bytes()
+    assert path.stat().st_mode & 0o777 == 0o600
+
+    def fail(*_args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        store.save(_report(rows=[_row("other", 9)]))
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("*.tmp")) and not list(tmp_path.glob(".*.tmp"))

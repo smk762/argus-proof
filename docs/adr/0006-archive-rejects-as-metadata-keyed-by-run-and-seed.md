@@ -42,7 +42,9 @@ exact config that produced it (#9, "Scope").
 - `archive.build_reject_archive` turns an `EvalReport`'s rejected images (`passed is False`) into a `RejectArchive`.
   `archive.archive_run` writes `manifest.json`, `eval_report.json`, `passing_images.zip` and `reject_archive.json`;
   with `blank_slate=True` it deletes the loose images it archived and leaves pending ones (`passed is None`) in place
-  (#23). The on-disk layout has its own `ARCHIVE_VERSION` (#23).
+  (#23). The layout has no version of its own: each JSON
+  file carries its `proof_version`. An `ARCHIVE_VERSION` constant (#23) was never written or read, and was removed
+  (#300).
 - Passing images are kept, zipped, as the hand-off to training (#9, #23; `archive.py` module docstring).
 - Enforced by `tests/test_models.py::test_reject_archive_carries_zero_image_references`,
   `test_reject_record_keys_image_by_seed_not_path` and `tests/test_archive.py::test_reject_archive_has_zero_image_references`
@@ -67,7 +69,7 @@ Not recorded. #9 names a later auto-classifier trained on reject metadata as a u
 ## Sources
 
 - #1 and #15 (`RejectArchive` defined with zero image references by construction).
-- #9 and #23 (the explicit product decision; `archive.py`, `ARCHIVE_VERSION`, `blank_slate`).
+- #9 and #23 (the explicit product decision; `archive.py`, `blank_slate`) and #300 (`ARCHIVE_VERSION` removed).
 - #96 (re-archiving keeps earlier passing images).
 - Commit a94fffb (zip reconciled with changed verdicts).
 - `src/argus_proof/models.py` (`RejectRecord`, `RejectArchive`) and `src/argus_proof/archive.py`.

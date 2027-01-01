@@ -44,10 +44,6 @@ from argus_proof.models import (
 
 logger = structlog.get_logger()
 
-# Version of the on-disk archive layout (the set/naming of artifacts below).
-# Bump if the directory contract changes so consumers can refuse an old layout.
-ARCHIVE_VERSION = "1.0"
-
 MANIFEST_NAME = "manifest.json"
 REPORT_NAME = "eval_report.json"
 PASSING_ZIP_NAME = "passing_images.zip"

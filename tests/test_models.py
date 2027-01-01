@@ -7,7 +7,6 @@ from pydantic import ValidationError
 
 from argus_proof.models import (
     PROOF_VERSION,
-    SUPPORTED_PROOF_MAJORS,
     AggregateScores,
     EvalReport,
     ImageScores,
@@ -23,7 +22,6 @@ from argus_proof.models import (
     ScorerProvenance,
     Verdict,
     check_proof_version,
-    proof_major,
     wire_schema,
 )
 
@@ -57,16 +55,6 @@ def make_manifest(**overrides) -> RunManifest:
 # --------------------------------------------------------------------------
 # version gate
 # --------------------------------------------------------------------------
-
-
-def test_proof_major_extracts_major() -> None:
-    assert proof_major("1.0") == "1"
-    assert proof_major("1.7") == "1"
-    assert proof_major("2.3") == "2"
-
-
-def test_current_version_major_is_supported() -> None:
-    assert proof_major(PROOF_VERSION) in SUPPORTED_PROOF_MAJORS
 
 
 def test_check_proof_version_accepts_current() -> None:

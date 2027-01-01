@@ -307,6 +307,44 @@ def test_pyiqa_pins_every_weights_file_it_fetched(monkeypatch: pytest.MonkeyPatc
     assert sys.modules["pyiqa.archs.clipiqa_arch"].load_file_from_url is originals["load_file_from_url"]
 
 
+@pytest.mark.parametrize("released", [True, False])
+def test_imagereward_pins_the_checkpoint_it_loaded(
+    released: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import ModuleType
+
+    from argus_cortex.hashing import sha256_file
+
+    from argus_proof.models import ModelRef
+    from argus_proof.scoring.scorers.quality import ImageRewardModel
+
+    own = tmp_path / "own.pt"
+    own.write_bytes(b"my checkpoint")
+    loaded: list[Path] = []
+
+    def load(name: str, download_root: str) -> object:
+        """image-reward 1.5's: the released name downloads to download_root/ImageReward.pt, else a path."""
+        path = Path(download_root) / "ImageReward.pt" if name == "ImageReward-v1.0" else Path(name)
+        if name == "ImageReward-v1.0":
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"released checkpoint")
+        loaded.append(path)
+        return object()
+
+    fake = ModuleType("ImageReward")
+    fake.load = load  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ImageReward", fake)
+    monkeypatch.setattr(ImageRewardModel, "CACHE_DIR", tmp_path / "cache")
+
+    model = ImageRewardModel() if released else ImageRewardModel(str(own))
+    assert model.weight_refs() == []  # nothing loaded yet: nothing hashed
+    model._load()
+    pinned = ModelRef(name=f"imagereward/{loaded[0].name}", sha256=sha256_file(loaded[0]))
+    assert ModelScorer("preference", model, -2.0, 2.0).provenance().model_file == pinned
+    model.unload()
+    assert model.weight_refs() == []
+
+
 def test_pyiqa_unload_forgets_its_pins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from argus_proof.scoring.scorers.quality import PyiqaModel
 

@@ -30,7 +30,7 @@ from typing import Annotated, Literal
 
 from argus_cortex.moderation import ContentRating
 from argus_cortex.taxonomy import TargetCategory
-from argus_cortex.wire import check_version, make_versioned_base, schema_major
+from argus_cortex.wire import check_version, make_versioned_base
 from argus_cortex.wire import render_schema as _core_render_schema
 from argus_cortex.wire import wire_schema as _core_wire_schema
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
@@ -142,9 +142,6 @@ class ProofError(RuntimeError):
 
 # The version machinery is shared suite-wide via argus-cortex; proof supplies its
 # own field name, version, and error type so a version mismatch is a ProofError.
-proof_major = schema_major
-
-
 def check_proof_version(version: str) -> None:
     """Raise :class:`ProofError` if *version*'s major is not supported."""
     check_version(version, SUPPORTED_PROOF_MAJORS, label="proof_version", error=ProofError)

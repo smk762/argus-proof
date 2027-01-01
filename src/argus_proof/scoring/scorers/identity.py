@@ -61,29 +61,20 @@ def _ref_key(path: Path) -> tuple[str, int, int]:
         return (str(path), -1, -1)
 
 
-class IdentityScorer:
-    """Score identity as embedding cosine vs a held-out reference set → ``[0, 1]``.
+class EmbedderScorer:
+    """A scorer over one :class:`Embedder`: built on first use, named and pinned in its provenance, and unloadable."""
 
-    Only applies to ``identity`` runs with a reference set; returns ``None``
-    otherwise (the metric simply isn't produced). ``aggregate`` picks how the
-    per-reference similarities combine: ``"max"`` (best-matching reference, the
-    default) or ``"mean"`` (average — steadier against a noisy reference). A
-    generated image with no detectable face scores ``0.0`` (identity absent).
-    Cosine is clamped to ``[0, 1]``.
-    """
+    metric: str
+    _embedder: Embedder | None
 
-    metric = "identity"
-    uses_gpu = True  # InsightFace runs on onnxruntime-gpu in the -score image
-
-    def __init__(self, embedder: Embedder | None = None, aggregate: Literal["max", "mean"] = "max") -> None:
-        self._embedder = embedder
-        self.aggregate = aggregate
-        self._ref_cache: dict[tuple[tuple[str, int, int], ...], list[list[float]]] = {}
+    def _default_embedder(self) -> Embedder:
+        """The embedder used when none was injected."""
+        return InsightFaceEmbedder()
 
     @property
     def embedder(self) -> Embedder:
         if self._embedder is None:
-            self._embedder = InsightFaceEmbedder()
+            self._embedder = self._default_embedder()
         return self._embedder
 
     def unload(self) -> None:
@@ -101,6 +92,26 @@ class IdentityScorer:
             model_file=model_file,
             extra_files=extra_files,
         )
+
+
+class IdentityScorer(EmbedderScorer):
+    """Score identity as embedding cosine vs a held-out reference set → ``[0, 1]``.
+
+    Only applies to ``identity`` runs with a reference set; returns ``None``
+    otherwise (the metric simply isn't produced). ``aggregate`` picks how the
+    per-reference similarities combine: ``"max"`` (best-matching reference, the
+    default) or ``"mean"`` (average — steadier against a noisy reference). A
+    generated image with no detectable face scores ``0.0`` (identity absent).
+    Cosine is clamped to ``[0, 1]``.
+    """
+
+    metric = "identity"
+    uses_gpu = True  # InsightFace runs on onnxruntime-gpu in the -score image
+
+    def __init__(self, embedder: Embedder | None = None, aggregate: Literal["max", "mean"] = "max") -> None:
+        self._embedder = embedder
+        self.aggregate = aggregate
+        self._ref_cache: dict[tuple[tuple[str, int, int], ...], list[list[float]]] = {}
 
     def is_available(self) -> bool:
         return self.embedder.is_available()
@@ -222,4 +233,4 @@ class InsightFaceEmbedder:
         return largest.normed_embedding.tolist()
 
 
-__all__ = ["Embedder", "IdentityScorer", "InsightFaceEmbedder", "cosine"]
+__all__ = ["Embedder", "EmbedderScorer", "IdentityScorer", "InsightFaceEmbedder", "cosine"]

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import get_args
 
 import structlog
+from argus_cortex import jsonl_rows
 from argus_cortex.gpu import GpuCoordinator
 from argus_cortex.hashing import sha256_cached
 from argus_cortex.peers import peer_url
@@ -74,20 +75,13 @@ class ScorerUnavailable(EvaluateError):
 
 
 # Environment knobs (kept in lock-step with .env.example).
-ENV_BACKEND = BACKEND.name
-ENV_MODELS_DIR = MODELS_DIR.name
-ENV_WORKFLOW_TEMPLATE = WORKFLOW_TEMPLATE.name
 ENV_COMFYUI_URL = COMFYUI_BASE_URL.name
 COMFYUI_PEER = "comfyui"  # argus-cortex's peer name: ARGUS_COMFYUI_URL is read when COMFYUI_BASE_URL is unset
 DEFAULT_COMFYUI_URL = "http://127.0.0.1:8188"
 ENV_A1111_URL = A1111_BASE_URL.name
 A1111_PEER = "a1111"  # argus-cortex's peer name: ARGUS_A1111_URL is read when A1111_BASE_URL is unset
 DEFAULT_A1111_URL = "http://127.0.0.1:7860"
-ENV_REMOTE_URL = REMOTE_URL.name
-ENV_REMOTE_API_KEY = REMOTE_API_KEY.name
-ENV_REMOTE_ALLOW_HTTP = REMOTE_ALLOW_HTTP.name
 _TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
-ENV_RUNS_DIR = RUNS_DIR.name
 ENV_LIKENESS_MODEL = LIKENESS_MODEL.name
 
 DEFAULT_BACKEND = "comfyui"
@@ -342,13 +336,7 @@ def training_images(export_dir: Path) -> list[Path]:
             found.add(path.resolve())
     manifest = export_dir / "manifest.jsonl"
     if manifest.is_file():
-        for line in manifest.read_text(encoding="utf-8").splitlines():
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(row, dict):
-                continue
+        for row in jsonl_rows(manifest.read_text(encoding="utf-8")):
             for key, base in (("exported_path", export_dir), ("exported_abs_path", None), ("abs_path", None)):
                 value = row.get(key)
                 if isinstance(value, str) and value:

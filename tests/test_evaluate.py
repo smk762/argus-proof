@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -560,3 +561,15 @@ def test_score_files_refuses_rows_that_are_not_one_per_image(tmp_path: Path, mon
     monkeypatch.setattr(orchestrator, "score_metrics", lambda *a: real(*a)[1:])
     with pytest.raises(EvaluateError, match="2 rows for 3 images"):
         evaluate.score_files(images, export_dir=export, scorers=[], built=[_NameScorer()])
+
+
+def test_a_manifest_row_holding_a_unicode_line_separator_still_names_a_training_image(tmp_path: Path) -> None:
+    """Losing the row would take its image out of the held-out check."""
+    image = tmp_path / "data" / "a.png"
+    image.parent.mkdir()
+    image.write_bytes(b"png")
+    export = tmp_path / "export"
+    export.mkdir()
+    row = json.dumps({"abs_path": str(image), "caption": "one\u2028two\x85three"}, ensure_ascii=False)
+    (export / "manifest.jsonl").write_text(row + "\n", encoding="utf-8")
+    assert training_images(export) == [image.resolve()]

@@ -67,8 +67,8 @@ receives (`src/argus_proof/backends/`;
   (`test_backends::test_a_flux_manifest_pins_its_text_encoders_and_vae`, #86; `CLAUDE.md` "Must never happen").
 - Good: `argus-proof run --vae` was silently dropped before #86; it now reaches the spec (#86).
 - Bad: a user template with a hard-coded file must add a slot before it runs (#86).
-- Bad: ImageReward pins nothing. It runs in its own environment and isn't a default scorer; CLAUDE.md marks it
-  **UNENFORCED** (#127; `CLAUDE.md` "Must never happen").
+- Good: ImageReward, which runs in its own environment and isn't a default scorer, pins its checkpoint too (#300). It
+  pinned nothing before (#127).
 - Bad: the pins rely on resolving files from a local dir or the Hugging Face cache; pyiqa keeps no record, so its
   fetch helpers are wrapped during one load (#127).
 
@@ -82,7 +82,7 @@ Not recorded.
 - smk762/argus-proof#16 (ComfyUI adapter, `hashing.py`, LoRA slots one for one).
 - smk762/argus-proof#77, #86 (Flux text encoders and VAE pinned; literal loader names refused; field-shape choice).
 - smk762/argus-proof#104 (`ScorerProvenance.model_file`, pinned after load).
-- smk762/argus-proof#105, #127 (InsightFace, CLIPScore and pyiqa pins; `extra_files`; the ImageReward gap).
+- smk762/argus-proof#105, #127 (InsightFace, CLIPScore and pyiqa pins; `extra_files`; the ImageReward gap, closed by #300).
 - Commit e3649ea (CLAUDE.md lists SHA256-pinned manifests as an invariant).
 - `CLAUDE.md` "Must never happen" (the manifest, scorer-weights and literal-template rows); `README.md` "Generation
   backend", "Scoring".
