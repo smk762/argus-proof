@@ -440,7 +440,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `recommend` routes a pose collapse to **curator** (narrow training poses, or outputs matching their mix) or the
   **grid** (`RecommendConfig.min_pose_diversity`, `argus-proof recommend --min-pose-diversity`; off by default).
 - Wire `PROOF_VERSION` 1.10 (additive: `EvalReport.pose` and its models), then 1.11 (additive: the two pose
-  thresholds and `GateCheck.code`), then 1.12 (additive: `PoseComparison.close_excess` accepts `[-1, 1]`; reverted in 0.9.0, wire 1.20, because puppet
+  thresholds and `GateCheck.code`), then 1.12 (breaking: widens `PoseComparison.close_excess` from `[0, 1]` to
+  `[-1, 1]`, changing the accepted range of an existing field; reverted in 0.9.0, wire 1.20, because puppet
   never sends a negative value).
 
 ### Fixed
