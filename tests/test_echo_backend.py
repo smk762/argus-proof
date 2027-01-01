@@ -519,6 +519,37 @@ def test_the_spec_caps_the_grid_and_refuses_repeats(tmp_path: Path) -> None:
         SpeechRunSpec(run_id="r", engine="xtts", prompts=["  "], references=refs, seeds=[1])
 
 
+@pytest.mark.parametrize(
+    "bad_checkpoint",
+    [
+        "",
+        "   ",
+        ".",
+        "..",
+        "../secret",
+        "forge/../secret",
+        "forge/..",
+        "/etc/passwd",
+        "forge/",
+        "forge//run",
+        "forge\\run",
+        "C:/evil",
+        "forge/run\x007",
+        "forge/run\n7",
+        "forge/   ",
+        "a" * 257,
+    ],
+)
+def test_checkpoint_name_rejects_traversal_and_unsafe_paths(tmp_path: Path, bad_checkpoint: str) -> None:
+    refs = _refs(tmp_path)
+    with pytest.raises(ValueError):
+        SpeechRunSpec(run_id="r", engine="xtts", checkpoint=bad_checkpoint, prompts=["a"], references=refs, seeds=[1])
+    echo = FakeEcho()
+    with pytest.raises(EchoError, match="checkpoint"):
+        echo.client().load(bad_checkpoint)
+    assert echo.requests == []
+
+
 def test_the_manifest_records_echos_runtime_libraries(tmp_path: Path) -> None:
     echo = FakeEcho()
     m = _backend(echo).generate(_spec(tmp_path), tmp_path / "run").manifest

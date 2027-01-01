@@ -100,6 +100,7 @@ from argus_proof.models import (
     MAX_SCORE_IMAGES,
     MAX_SPEECH_PROMPTS,
     PROOF_VERSION,
+    CheckpointName,
     CompleteFrame,
     EchoEngine,
     EvalReport,
@@ -116,6 +117,7 @@ from argus_proof.models import (
     ScoreResult,
     ScoringFrame,
     SpeechRunSpec,
+    validate_checkpoint_name,
 )
 from argus_proof.refinement import RefinementRequest, refined_ranking
 from argus_proof.reports import HitlRequest, ReportStore, ReportSummary, summarise_report
@@ -284,7 +286,7 @@ class SpeechRunRequest(BaseModel):
 
     modality: Literal["speech"]
     engine: EchoEngine
-    checkpoint: str | None = None
+    checkpoint: CheckpointName | None = None
     export: str
     references: str
     prompts: list[str] = Field(min_length=1, max_length=MAX_SPEECH_PROMPTS)
@@ -292,6 +294,11 @@ class SpeechRunRequest(BaseModel):
     seeds: list[int] = Field(default_factory=lambda: [1, 2, 3], min_length=1, max_length=MAX_RUN_SEEDS)
     run_id: str | None = None
     training_run_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("checkpoint")
+    @classmethod
+    def _valid_checkpoint(cls, v: str | None) -> str | None:
+        return None if v is None else validate_checkpoint_name(v)
 
     @field_validator("export", "references")
     @classmethod

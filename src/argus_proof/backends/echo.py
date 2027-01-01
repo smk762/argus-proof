@@ -65,6 +65,7 @@ from argus_proof.models import (
     SpeechRunManifest,
     SpeechRunSpec,
     SpeechWeights,
+    validate_checkpoint_name,
 )
 from argus_proof.service_origin import service_origin
 
@@ -365,6 +366,11 @@ class EchoClient:
 
     def load(self, checkpoint: str | None) -> dict:
         """``POST /admin/load``: select *checkpoint* (``None``: the stock weights)."""
+        if checkpoint is not None:
+            try:
+                validate_checkpoint_name(checkpoint)
+            except ValueError as exc:
+                raise EchoError(str(exc)) from exc
         body = json.dumps({"checkpoint": checkpoint}).encode()
         return self._json(self._call("POST", "/admin/load", content=body, content_type="application/json", admin=True))
 
