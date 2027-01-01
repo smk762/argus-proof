@@ -564,9 +564,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0] - 2026-11-16
 
-Wire schema 1.6 (from 1.4): new fields and one changed default, no breaking shape change.
-Changes an upgrade may notice: a template that names a model file literally is refused; the
-safety cutoff moves from 0.5 to an exposed score of at least 0.2, so more images count as unsafe;
+Wire schema 1.6 (from 1.4): new fields and one changed default (payload shape unchanged, **breaking** for gate
+and recommendation verdicts because the safety cutoff tightens from 0.5 to an exposed score of at least 0.2,
+counting scores at or below the floor as unsafe).
+Other changes an upgrade may notice: a template that names a model file literally is refused;
 identity references that are copies of training images are refused; and argus-cortex moves to 0.7.
 
 ### Added
@@ -611,7 +612,7 @@ identity references that are copies of training images are refused; and argus-co
 - `argus-proof run --vae` reaches the run. It was accepted and dropped.
 
 ### Changed
-- **The safety cutoff is set for NudeNet 640m** (#84; wire 1.6): an exposed score of at least
+- **Breaking, for gate and recommendation verdicts — the safety cutoff is set for NudeNet 640m** (#84; wire 1.6): an exposed score of at least
   0.2 is unsafe. `AcceptanceThresholds.unsafe_safety_floor` and `RecommendConfig.unsafe_safety_floor`
   default to 0.8 (were 0.5), as does `safety_tail_aggregate(unsafe_below=)`, and an image **at or
   below** the floor counts as unsafe (was strictly below), so an exposed score of exactly 0.2 is
