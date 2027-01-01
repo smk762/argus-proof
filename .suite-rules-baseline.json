@@ -71,24 +71,6 @@
    "path": "src/argus_proof/reports.py",
    "text": "return self.root / f\"{run_id}.json\"",
    "count": 1
-  },
-  {
-   "rule": "jsonl-splitlines",
-   "path": "src/argus_proof/evaluate.py",
-   "text": "for line in manifest.read_text(encoding=\"utf-8\").splitlines():",
-   "count": 1
-  },
-  {
-   "rule": "jsonl-splitlines",
-   "path": "src/argus_proof/grid.py",
-   "text": "for line in text.splitlines():",
-   "count": 1
-  },
-  {
-   "rule": "jsonl-splitlines",
-   "path": "src/argus_proof/speech.py",
-   "text": "for n, line in enumerate(path.read_text(encoding=\"utf-8\").splitlines(), start=1):",
-   "count": 1
   }
  ]
 }
