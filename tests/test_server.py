@@ -1172,6 +1172,14 @@ def test_a_rebound_host_reads_nothing(tmp_path) -> None:  # noqa: ANN001
                 assert resp.headers["access-control-allow-origin"] == "http://localhost:3000"
         for host in ("127.0.0.1:1", "[::1]:1", "localhost", "proof", "argus-proof:1", "listed.example"):
             assert client.get("/health", headers={"Host": host}).status_code == 200, host
-        # Reached by its own name, but a page served from it is not trusted to write.
+        # Reached by its own name, but a page served from it is not trusted to write. Asserted on a writable app: the
+        # read-only one refuses every write before the origin rule runs, so a 403 there proves nothing about it.
+        writable = TestClient(
+            create_app(reports_dir=str(tmp_path), cors=True, read_only=False, trusted_hosts=["listed.example"])
+        )
         same = {"Host": "proof:8104", "Origin": "http://proof:8104"}
-        assert client.post("/run/stream", json={}, headers=same).status_code == 403
+        refused = writable.post("/run/stream", json={}, headers=same)
+        assert refused.status_code == 403
+        assert "cross-site" in refused.json()["detail"]
+        # Without the Origin the same request is not refused by the guard, so the 403 above was the origin rule's.
+        assert writable.post("/run/stream", json={}, headers={"Host": "proof:8104"}).status_code != 403
