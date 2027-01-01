@@ -59,8 +59,7 @@ that a module didn't import one of them at load until #81 listed the rule as une
 - Bad: a scorer can silently be absent from a thin install; `--require-scorers` is the guard against that (#102).
 - Bad: the heavy adapters themselves are not exercised by the unit tests; the score image's smoke test is where an
   import problem shows, and it failed twice on OpenCV (`libxcb`, then a missing `cv2`) before #115 and #117 fixed it.
-- Bad: ImageReward needs a second environment (#102), and its weights pinning is **UNENFORCED** (`CLAUDE.md` "Must
-  never happen").
+- Bad: ImageReward needs a second environment (#102).
 
 ## When to revisit
 

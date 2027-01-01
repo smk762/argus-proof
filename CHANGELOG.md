@@ -17,8 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **argus-cortex 0.29.** The pin is `>=0.29.0,<0.30`.
+- `failed_at`, and a speech manifest's `created_at`, are stamped to the second, not the microsecond.
 - CI fails on dead files, exports and dependencies in `web/` (`npm run knip`, smk762/argus-ci#245).
 - The demo's opsec check takes its rules from [argus-cortex's npm package](https://www.npmjs.com/package/@dragonhound/argus-cortex) instead of a copy here (smk762/argus-ci#245). Reserved example addresses such as `you@example.org` now pass.
+
+### Removed
+
+- **Breaking (library API):** `grid.plan_from_export` (use `build_grid(config, read_export_prompts(export_dir))`),
+  `models.proof_major` (use `argus_cortex.schema_major`), `archive.ARCHIVE_VERSION`, which no archive ever recorded, and
+  the `ENV_*` constants nothing read in `evaluate`, `reports`, `backends.echo` and `server.app` (use the setting's
+  `.name` in `argus_proof.declared`).
+
+### Fixed
+
+- A caption or transcript holding U+2028, U+2029 or U+0085 no longer splits its JSON Lines row. The row was dropped from
+  a grid's prompts and from the held-out check's training images, counted twice by `GET /exports`, and made a speech
+  export unreadable.
+- ImageReward's checkpoint is pinned by SHA256 in the scorer provenance, like every other scorer's weights.
+- A stored report is fsynced before it replaces the old one, so a power cut can't leave it empty.
 
 ## [0.11.0] - 2026-12-26
 
@@ -440,7 +457,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `recommend` routes a pose collapse to **curator** (narrow training poses, or outputs matching their mix) or the
   **grid** (`RecommendConfig.min_pose_diversity`, `argus-proof recommend --min-pose-diversity`; off by default).
 - Wire `PROOF_VERSION` 1.10 (additive: `EvalReport.pose` and its models), then 1.11 (additive: the two pose
-  thresholds and `GateCheck.code`), then 1.12 (additive: `PoseComparison.close_excess` accepts `[-1, 1]`; reverted in 0.9.0, wire 1.20, because puppet
+  thresholds and `GateCheck.code`), then 1.12 (breaking: widens `PoseComparison.close_excess` from `[0, 1]` to
+  `[-1, 1]`, changing the accepted range of an existing field; reverted in 0.9.0, wire 1.20, because puppet
   never sends a negative value).
 
 ### Fixed
@@ -563,9 +581,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0] - 2026-11-16
 
-Wire schema 1.6 (from 1.4): new fields and one changed default, no breaking shape change.
-Changes an upgrade may notice: a template that names a model file literally is refused; the
-safety cutoff moves from 0.5 to an exposed score of at least 0.2, so more images count as unsafe;
+Wire schema 1.6 (from 1.4): new fields and one changed default (payload shape unchanged, **breaking** for gate
+and recommendation verdicts because the safety cutoff tightens from 0.5 to an exposed score of at least 0.2,
+counting scores at or below the floor as unsafe).
+Other changes an upgrade may notice: a template that names a model file literally is refused;
 identity references that are copies of training images are refused; and argus-cortex moves to 0.7.
 
 ### Added
@@ -610,7 +629,7 @@ identity references that are copies of training images are refused; and argus-co
 - `argus-proof run --vae` reaches the run. It was accepted and dropped.
 
 ### Changed
-- **The safety cutoff is set for NudeNet 640m** (#84; wire 1.6): an exposed score of at least
+- **Breaking, for gate and recommendation verdicts — the safety cutoff is set for NudeNet 640m** (#84; wire 1.6): an exposed score of at least
   0.2 is unsafe. `AcceptanceThresholds.unsafe_safety_floor` and `RecommendConfig.unsafe_safety_floor`
   default to 0.8 (were 0.5), as does `safety_tail_aggregate(unsafe_below=)`, and an image **at or
   below** the floor counts as unsafe (was strictly below), so an exposed score of exactly 0.2 is

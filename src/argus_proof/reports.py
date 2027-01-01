@@ -15,7 +15,6 @@ is trivially inspectable and portable (the CLI ``gate`` verb reads the same JSON
 from __future__ import annotations
 
 import os
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,7 +24,7 @@ try:  # POSIX file locking for read-modify-write updates (issue #34).
 except ImportError:  # pragma: no cover - non-POSIX dev machines lose locking, nothing else
     fcntl = None  # type: ignore[assignment]
 
-from argus_cortex.fs import PathRefused, safe_join
+from argus_cortex.fs import PathRefused, safe_join, write_atomic
 from pydantic import BaseModel, Field
 
 from argus_proof.declared import (
@@ -40,7 +39,6 @@ if TYPE_CHECKING:
 
 # Where reports live when the server/CLI isn't told otherwise. Override per
 # deployment (compose mounts a volume here) with ARGUS_PROOF_REPORTS_DIR.
-ENV_REPORTS_DIR = REPORTS_DIR.name
 DEFAULT_REPORTS_DIR = "reports"
 
 
@@ -199,8 +197,8 @@ class ReportStore:
     def save(self, report: EvalReport) -> Path:
         """Write (or overwrite) a report, keyed by its ``run_id``.
 
-        Atomic: the JSON is written to a unique temp file and ``os.replace``d over
-        the target, so a crash (or a concurrent reader) never sees a torn report.
+        Atomic and fsynced (:func:`argus_cortex.fs.write_atomic`), so a crash (or a
+        concurrent reader) never sees a torn report.
         Takes the run's update lock, so a whole-report write can't land inside a
         review's or refinement's read-apply-write and be lost to it.
         """
@@ -212,15 +210,7 @@ class ReportStore:
         (``flock`` is per open file, so taking it again would deadlock)."""
         self.root.mkdir(parents=True, exist_ok=True)
         path = self._path(report.run_id)
-        fd, tmp_name = tempfile.mkstemp(dir=self.root, prefix=f".{path.name}.", suffix=".tmp")
-        tmp = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(report.model_dump_json(indent=2) + "\n")
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)  # no-op after a successful replace; cleans a partial write
-        return path
+        return write_atomic(path, report.model_dump_json(indent=2) + "\n")
 
     @contextmanager
     def _update_lock(self, run_id: str):

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Protocol, runtime_checkable
 
+from argus_cortex import utc_now_iso
 from argus_cortex.hashing import sha256_cached
 
 from argus_proof import __version__
@@ -153,12 +154,11 @@ def mark_failed(out_dir: Path, run_id: str, error: str) -> Path:
     same ``run_id`` and no longer describes the images on disk.
     """
     import json
-    from datetime import UTC, datetime
 
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / MANIFEST_NAME).unlink(missing_ok=True)
     path = out_dir / FAILURE_NAME
-    record = {"run_id": run_id, "error": error, "failed_at": datetime.now(UTC).isoformat()}
+    record = {"run_id": run_id, "error": error, "failed_at": utc_now_iso()}
     path.write_text(json.dumps(record, indent=2), encoding="utf-8")
     return path
 

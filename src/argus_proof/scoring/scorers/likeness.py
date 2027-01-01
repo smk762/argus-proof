@@ -145,11 +145,8 @@ class LikenessScorer(IdentityScorer):
     def __init__(self, embedder: Embedder | None = None, aggregate: Literal["max", "mean"] = "max") -> None:
         super().__init__(embedder=embedder, aggregate=aggregate)
 
-    @property
-    def embedder(self) -> Embedder:
-        if self._embedder is None:
-            self._embedder = Dinov2Embedder()
-        return self._embedder
+    def _default_embedder(self) -> Embedder:
+        return Dinov2Embedder()
 
     def applies(self, ctx: ScoreContext) -> bool:
         """Every target category: the reference set (a character, a set) decides what is measured."""

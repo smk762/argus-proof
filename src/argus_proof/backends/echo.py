@@ -30,15 +30,14 @@ import secrets
 import struct
 import time
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
 import structlog
+from argus_cortex import utc_now_iso
 from argus_cortex.hashing import sha256_cached
 from argus_cortex.peers import PeerRefused, peer_env, peer_url
-from argus_cortex.settings import Setting
 
 from argus_proof import __version__, gpu
 from argus_proof.backends.base import (
@@ -54,6 +53,7 @@ from argus_proof.declared import (
     ECHO_TIMEOUT,
     ECHO_URL,
     SUITE_ECHO_ADMIN_TOKEN,
+    timeout_seconds,
 )
 from argus_proof.models import (
     EchoImage,
@@ -65,6 +65,7 @@ from argus_proof.models import (
     SpeechRunManifest,
     SpeechRunSpec,
     SpeechWeights,
+    validate_checkpoint_name,
 )
 from argus_proof.service_origin import service_origin
 
@@ -76,7 +77,6 @@ ENV_ECHO_ADMIN_TOKEN = ECHO_ADMIN_TOKEN.name  # nosec B105
 # The suite-wide copy of echo's ARGUS_ADMIN_TOKEN, so a host keeps one in its suite file (#170).
 ENV_SUITE_ECHO_ADMIN_TOKEN = SUITE_ECHO_ADMIN_TOKEN.name  # nosec B105
 ENV_ECHO_IMAGE = ECHO_IMAGE.name
-ENV_ECHO_TIMEOUT = ECHO_TIMEOUT.name
 
 DEFAULT_TIMEOUT = 300.0  # one utterance, long ones included
 MAX_RETRIES = 3  # a busy or out-of-memory 503, honouring Retry-After
@@ -219,14 +219,6 @@ def _lower(headers: Mapping[str, str]) -> dict[str, str]:
     return {str(k).lower(): str(v) for k, v in dict(headers).items()}
 
 
-def _float_env(setting: Setting, default: float) -> float:
-    try:
-        value = float(setting.get() or "")
-    except ValueError:
-        return default
-    return value if math.isfinite(value) and value > 0 else default
-
-
 # ---------------------------------------------------------------------------
 # the client
 # ---------------------------------------------------------------------------
@@ -279,7 +271,7 @@ class EchoClient:
                 f"set {ENV_ECHO_URL} (or the suite-wide {peer_env(peer)}) to the argus-echo engine to generate speech with"
             )
         kwargs.setdefault("admin_token", ECHO_ADMIN_TOKEN.get() or SUITE_ECHO_ADMIN_TOKEN.get())
-        kwargs.setdefault("timeout", _float_env(ECHO_TIMEOUT, DEFAULT_TIMEOUT))
+        kwargs.setdefault("timeout", timeout_seconds(ECHO_TIMEOUT, DEFAULT_TIMEOUT))
         try:
             return cls(url, **kwargs)
         except ValueError as exc:
@@ -374,6 +366,11 @@ class EchoClient:
 
     def load(self, checkpoint: str | None) -> dict:
         """``POST /admin/load``: select *checkpoint* (``None``: the stock weights)."""
+        if checkpoint is not None:
+            try:
+                validate_checkpoint_name(checkpoint)
+            except ValueError as exc:
+                raise EchoError(str(exc)) from exc
         body = json.dumps({"checkpoint": checkpoint}).encode()
         return self._json(self._call("POST", "/admin/load", content=body, content_type="application/json", admin=True))
 
@@ -552,7 +549,7 @@ class EchoBackend:
             source_manifest=spec.source_manifest,
             references_manifest=spec.references_manifest,
             training_run_id=spec.training_run_id,
-            created_at=datetime.now(UTC).isoformat(),
+            created_at=utc_now_iso(),
         )
 
     @staticmethod

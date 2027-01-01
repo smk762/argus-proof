@@ -36,16 +36,16 @@ from argus_cortex.moderation import (
     rate_content,
 )
 from argus_cortex.numeric import clamp01
-from argus_cortex.peers import peer_url
-from argus_cortex.settings import Setting
 
 from argus_proof.declared import (
     NUDENET_TIMEOUT,
     NUDENET_URL,
+    timeout_seconds,
 )
 from argus_proof.models import ScorerProvenance
 from argus_proof.scoring.base import worst_rating
 from argus_proof.scoring.scorers._util import percentile as _percentile
+from argus_proof.scoring.scorers._util import scorer_url
 
 logger = structlog.get_logger()
 
@@ -203,9 +203,7 @@ class NudeNetDetector:
         A URL that is set but malformed raises :class:`~argus_cortex.peers.PeerRefused`: a typo must not read as
         "no safety scorer configured".
         """
-        if self._base_url is not None:
-            return self._base_url.strip()
-        return peer_url(NUDENET_PEER, ENV_NUDENET_URL, *NUDENET_URL.aliases) or ""
+        return scorer_url(self._base_url, NUDENET_PEER, NUDENET_URL)
 
     def is_available(self) -> bool:
         if not self._url():
@@ -218,7 +216,7 @@ class NudeNetDetector:
 
     def _load(self) -> NudeNetClient:
         if self._client is None:
-            timeout = self._timeout or _float_env(NUDENET_TIMEOUT, DEFAULT_NUDENET_TIMEOUT)
+            timeout = self._timeout or timeout_seconds(NUDENET_TIMEOUT, DEFAULT_NUDENET_TIMEOUT)
             self._client = NudeNetClient(self._url(), timeout=timeout)
         return self._client
 
@@ -268,14 +266,6 @@ class NudeNetDetector:
         with. ``None`` when the image was not checked or its check failed.
         """
         return self._ratings.pop(Path(image_path), None)
-
-
-def _float_env(setting: Setting, default: float) -> float:
-    try:
-        value = float(setting.get() or "")
-    except ValueError:
-        return default
-    return value if math.isfinite(value) and value > 0 else default  # "inf" or "1e400" is no timeout at all
 
 
 def safety_tail_aggregate(report: EvalReport, *, unsafe_below: float = UNSAFE_SAFETY_FLOOR) -> dict[str, float]:

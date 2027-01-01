@@ -12,8 +12,7 @@ against real generations (this is what the CI-gate phase, #12, calibrates). The
 model backend is injectable (:class:`ScoreModel`) so the normalization + wiring
 is CI-tested without torch; the real adapters are lazy and behind ``[score]``.
 Once a model has loaded, the weights files it loaded are pinned by SHA256 in the
-scorer's provenance (CLIPScore and pyiqa; ImageReward runs in its own
-environment and pins nothing yet).
+scorer's provenance.
 """
 
 from __future__ import annotations
@@ -296,7 +295,12 @@ class ImageRewardModel:
 
     name = "imagereward"
 
-    def __init__(self, model_name: str = "ImageReward-v1.0") -> None:
+    # The one checkpoint ImageReward knows by name, the file it downloads that to, and where (its own default).
+    RELEASED = "ImageReward-v1.0"
+    RELEASED_FILE = "ImageReward.pt"
+    CACHE_DIR = Path("~/.cache/ImageReward")
+
+    def __init__(self, model_name: str = RELEASED) -> None:
         self.model_name = model_name
         self._model = None
 
@@ -310,8 +314,23 @@ class ImageRewardModel:
         if self._model is None:
             import ImageReward
 
-            self._model = ImageReward.load(self.model_name)
+            # The download directory is passed, not left to ImageReward's default, so weight_refs reads the same one.
+            self._model = ImageReward.load(self.model_name, download_root=str(self.CACHE_DIR.expanduser()))
         return self._model
+
+    def weight_refs(self) -> list[ModelRef]:
+        """The checkpoint ImageReward loaded, pinned by SHA256; empty before a load.
+
+        ``ImageReward.load`` takes its released model's name or a checkpoint's path.
+        """
+        if self._model is None:
+            return []
+        released = self.model_name == self.RELEASED
+        path = self.CACHE_DIR.expanduser() / self.RELEASED_FILE if released else Path(self.model_name)
+        if not path.is_file():
+            logger.warning("imagereward.weights_unpinned", model=self.model_name)
+            return []
+        return [pin_file(f"{self.name}/{path.name}", path)]
 
     def score(self, image_path: Path, ctx: ScoreContext) -> float | None:
         return float(self._load().score(ctx.prompt, str(image_path)))

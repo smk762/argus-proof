@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from argus_cortex.settings import Setting
     from imagehash import ImageHash
 
     from argus_proof.models import ModelRef
@@ -34,6 +35,19 @@ def module_available(*names: str) -> bool:
         except Exception:
             return False
     return True
+
+
+def scorer_url(base_url: str | None, peer: str, setting: Setting) -> str:
+    """The service a scorer calls: *base_url* when given, else *setting*, else *peer*'s suite-wide URL, else ``""``.
+
+    A URL that is set but malformed raises :class:`~argus_cortex.peers.PeerRefused`: a typo must not read as "not
+    configured".
+    """
+    from argus_cortex.peers import peer_url
+
+    if base_url is not None:
+        return base_url.strip()
+    return peer_url(peer, setting.name, *setting.aliases) or ""
 
 
 def pin_file(name: str, path: Path) -> ModelRef:

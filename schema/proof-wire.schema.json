@@ -451,7 +451,7 @@
           "default": null
         },
         "proof_version": {
-          "default": "1.22",
+          "default": "1.23",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2269,7 +2269,7 @@
           "type": "object"
         },
         "proof_version": {
-          "default": "1.22",
+          "default": "1.23",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2524,7 +2524,7 @@
           "title": "Proof Release"
         },
         "proof_version": {
-          "default": "1.22",
+          "default": "1.23",
           "title": "Proof Version",
           "type": "string"
         },
@@ -2896,7 +2896,7 @@
           "type": "integer"
         },
         "proof_version": {
-          "default": "1.22",
+          "default": "1.23",
           "title": "Proof Version",
           "type": "string"
         },
@@ -3312,7 +3312,7 @@
           "title": "Proof Release"
         },
         "proof_version": {
-          "default": "1.22",
+          "default": "1.23",
           "title": "Proof Version",
           "type": "string"
         },
@@ -3410,6 +3410,9 @@
         "checkpoint": {
           "anyOf": [
             {
+              "maxLength": 256,
+              "minLength": 1,
+              "pattern": "^(?:[^./\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f]|\\.\\.[^/\\\\:\\x00-\\x1f\\x7f])[^/\\\\:\\x00-\\x1f\\x7f]*(?:/(?:[^./\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f]|\\.\\.[^/\\\\:\\x00-\\x1f\\x7f])[^/\\\\:\\x00-\\x1f\\x7f]*)*$",
               "type": "string"
             },
             {
