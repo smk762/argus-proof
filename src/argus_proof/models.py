@@ -110,11 +110,14 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 # 1.21: additive — EvalReport.leak (LeakReport, with LeakMatch and LeakCluster): the training-face leak check, each
 #      output face's nearest training identity by ArcFace cosine (#122). AcceptanceThresholds.max_leak gates its
 #      worst output (off by default; run-level code face_leak), and RunScorerName gains "leak".
+# 1.22: SpeechRunSpec.checkpoint is constrained to a safe relative checkpoint name (no path traversal, absolute
+#      paths, backslashes, drive prefixes, or control characters; max 256 chars). Treated as a security bug fix,
+#      not a wire break, so no major bump.
 # Since 1.7, GateConfig rejects ``weights`` / ``hard_gates`` keys that aren't a
 # MetricScores field. Such a key never matched a score, so its weight or gate
 # silently never applied; a payload that used one now fails validation instead.
 # Treated as a bug fix, not a wire break, so no major bump.
-PROOF_VERSION = "1.21"
+PROOF_VERSION = "1.22"
 
 # Majors of the proof contract this build understands. Refuse anything else up
 # front rather than deserialize it into the wrong shape.
@@ -1171,6 +1174,29 @@ MAX_SPEECH_ITEMS = 512
 MAX_SPEECH_SEED = 2**32 - 1
 SpeechSeed = Annotated[int, Field(ge=0, le=MAX_SPEECH_SEED)]
 EchoEngine = Literal["xtts", "qwen"]
+# Safe relative checkpoint identifier for argus-echo's /admin/load (e.g. "forge/run 7"):
+# slash-separated non-empty segments, never ".", "..", leading/trailing "/", backslashes, colons, or control chars.
+_CHECKPOINT_SEG = r"(?:[^./\\:\x00-\x1f\x7f]|\.[^./\\:\x00-\x1f\x7f]|\.\.[^/\\:\x00-\x1f\x7f])[^/\\:\x00-\x1f\x7f]*"
+CHECKPOINT_NAME_PATTERN = rf"^{_CHECKPOINT_SEG}(?:/{_CHECKPOINT_SEG})*$"
+_CHECKPOINT_NAME_RE = re.compile(CHECKPOINT_NAME_PATTERN)
+MAX_CHECKPOINT_NAME_LEN = 256
+CheckpointName = Annotated[
+    str, Field(min_length=1, max_length=MAX_CHECKPOINT_NAME_LEN, pattern=CHECKPOINT_NAME_PATTERN)
+]
+
+
+def validate_checkpoint_name(value: str) -> str:
+    """Validate a relative fine-tune checkpoint identifier (no traversal, absolute paths, or control characters)."""
+    if (
+        not value
+        or len(value) > MAX_CHECKPOINT_NAME_LEN
+        or not _CHECKPOINT_NAME_RE.fullmatch(value)
+        or any(not seg.strip() for seg in value.split("/"))
+    ):
+        raise ValueError(
+            "checkpoint must be a non-empty relative name without '..', backslashes, colons, or control characters"
+        )
+    return value
 
 
 class SpeechReferenceSpec(BaseModel):
@@ -1202,8 +1228,14 @@ class SpeechRunSpec(BaseModel):
 
     run_id: str
     engine: EchoEngine
-    checkpoint: str | None = None
+    checkpoint: CheckpointName | None = None
     language: str = Field(default="en", min_length=2, max_length=16)
+
+    @field_validator("checkpoint")
+    @classmethod
+    def _valid_checkpoint(cls, v: str | None) -> str | None:
+        return None if v is None else validate_checkpoint_name(v)
+
     prompts: list[str] = Field(min_length=1, max_length=MAX_SPEECH_PROMPTS)
     references: list[SpeechReferenceSpec] = Field(min_length=1, max_length=MAX_SPEECH_REFERENCES)
     seeds: list[SpeechSeed] = Field(min_length=1)
