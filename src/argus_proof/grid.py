@@ -99,7 +99,7 @@ def _load_lens_entries(path: Path) -> list[dict]:
     unrelated JSON file in the export is skipped rather than misread.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return []  # unreadable or non-UTF-8 file in the export -> skip, don't crash
     if path.suffix == ".jsonl":

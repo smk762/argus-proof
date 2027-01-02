@@ -108,6 +108,12 @@ def test_non_utf8_json_is_skipped_not_crashed(tmp_path: Path) -> None:
     assert read_export_prompts(tmp_path) == ["txt caption"]
 
 
+def test_utf8_bom_captions_json_is_parsed(tmp_path: Path) -> None:
+    payload = json.dumps([{"name": "a.png", "caption_variants": {"zeroshot": "bom prompt"}}])
+    (tmp_path / "captions.json").write_bytes(b"\xef\xbb\xbf" + payload.encode("utf-8"))
+    assert read_export_prompts(tmp_path) == ["bom prompt"]
+
+
 def test_malformed_jsonl_line_skips_line_not_whole_file(tmp_path: Path) -> None:
     lines = [
         json.dumps({"name": "a.png", "caption_variants": {"zeroshot": "prompt a"}}),
