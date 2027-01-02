@@ -43,10 +43,16 @@ def scorer_url(base_url: str | None, peer: str, setting: Setting) -> str:
     A URL that is set but malformed raises :class:`~argus_cortex.peers.PeerRefused`: a typo must not read as "not
     configured".
     """
-    from argus_cortex.peers import peer_url
+    from urllib.parse import urlsplit
+
+    from argus_cortex.peers import PeerRefused, peer_url
 
     if base_url is not None:
-        return base_url.strip()
+        url = base_url.strip()
+        parsed = urlsplit(url)
+        if not url or parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise PeerRefused(f"base_url for {peer} is not a valid http(s) URL: {base_url!r}")
+        return url
     return peer_url(peer, setting.name, *setting.aliases) or ""
 
 
