@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from argus_proof.models import (
     DEFAULT_MAX_POSE_CLUSTER_SHARE,
+    POSE_COPYING_MIN_ELIGIBLE,
+    POSE_COPYING_MIN_EXCESS,
     AcceptanceThresholds,
     EvalReport,
     GateCheck,
@@ -30,17 +32,11 @@ from argus_proof.models import (
     LeakMatch,
     LeakReport,
     PoseReport,
+    _pose_unmeasurable_reason,
 )
 from argus_proof.scoring.scorers.safety import is_unsafe
 from argus_proof.stats import wilson_lower_bound
 
-# When a pose block measures enough of the run to be read (argus-puppet docs/metrics.md, "Suggested gate").
-POSE_MIN_USABLE = 10
-POSE_MIN_USABLE_SHARE = 0.5
-POSE_MIN_COMPARABLE_SHARE = 0.8
-# Pose-copying evidence: outputs closer to training frames than the frames are to each other, on enough poses.
-POSE_COPYING_MIN_EXCESS = 0.1
-POSE_COPYING_MIN_ELIGIBLE = 20
 # Run-level reason codes (GateCheck.code), kept out of the per-image RejectReasonCode.
 POSE_COLLAPSE = "pose_collapse"
 POSE_COPYING = "pose_copying"
@@ -52,19 +48,7 @@ def pose_unmeasurable(pose: PoseReport | None) -> str | None:
     the run, or too few comparable pairs. An unmeasurable pose block is never a pass."""
     if pose is None:
         return "no pose block (ARGUS_PROOF_PUPPET_URL unset when scored, or a report from before proof 1.10)"
-    if pose.usable is None:
-        why = pose.provenance.not_checked[0] if pose.provenance.not_checked else "puppet returned no set stats"
-        return f"pose not measured: {why}"
-    if pose.usable < POSE_MIN_USABLE:
-        return f"{pose.usable} usable pose(s), need at least {POSE_MIN_USABLE}"
-    if pose.count == 0 or pose.usable / pose.count < POSE_MIN_USABLE_SHARE:
-        return f"{pose.usable}/{pose.count} images have a usable pose, need at least {POSE_MIN_USABLE_SHARE:.0%}"
-    if pose.comparable_share is None or pose.comparable_share < POSE_MIN_COMPARABLE_SHARE:
-        share = "unknown" if pose.comparable_share is None else f"{pose.comparable_share:.2f}"
-        return f"comparable pose share {share}, need at least {POSE_MIN_COMPARABLE_SHARE:.2f}"
-    if pose.diversity is None or pose.largest_cluster_share is None:
-        return "pose diversity not measured"
-    return None
+    return _pose_unmeasurable_reason(pose)
 
 
 def pose_collapsed(pose: PoseReport, floor: float, max_share: float) -> bool:

@@ -477,6 +477,7 @@ class PoseScorer:
         return self._finish(report)
 
     def _finish(self, report: PoseReport) -> PoseReport:
+        report.refresh_assessment()
         logger.info(
             "pose.scored",
             count=report.count,
